@@ -95,11 +95,11 @@ function printWrap(f,i){
   }
   const tex=new THREE.CanvasTexture(c.canvas);tex.anisotropy=2;tex.wrapS=THREE.RepeatWrapping;return tex;
 }
-function beads(){
-  const w=2048,h=1440,data=new Uint8Array(w*h*4);let seed=42;
+function beads(density=1){
+  const w=Math.round(2048*density),h=Math.round(1440*density),data=new Uint8Array(w*h*4);let seed=42;
   const rnd=()=>{seed=seed*16807%2147483647;return seed/2147483647};
-  for(let i=0;i<62_000;i++){
-    const r= .48+Math.pow(rnd(),7)*(i<39000?3.7:i<60700?8.5:16);
+  for(let i=0;i<62_000*density;i++){
+    const r= .48+Math.pow(rnd(),7)*density*(i<39000*density?3.7:i<60700*density?8.5:16);
     const x=rnd()*w,y=rnd()*h, stretch=1+rnd()*.32;
     for(let j=Math.floor(y-r*stretch);j<=y+r*stretch;j++)
       for(let k=Math.floor(x-r);k<=x+r;k++){
@@ -691,7 +691,6 @@ function hydrate(){
 
 const liquidCanvas=$('#pouring'),popWords=$$('.soundWords div');
 let drawingPour=false;
-const palettes=[['#2b0306','#600f08','#bd3d0c','#fca339','#ffdb95','#ffe7c2'],['#9b3202','#ec6803','#ffad07','#ffca28','#ffe688','#fff5d5'],['#3c5a19','#86a924','#bbd747','#daed82','#f3ffac','#fffde4']];
 function resetPour(){
  if(!drawingPour)return;liquidCanvas.style.display='none';drawingPour=false;
  popWords.forEach(el=>el.style.opacity=0)
@@ -763,8 +762,8 @@ function warmGlass(){
  levels=buildLevels();
  try{
    pourRender=setupPour();
-   pourRender({sz:glassSize(),srcX:.17,srcY:-.32,t:0,q:1,fill:0})
- }catch(e){html.classList.add('flat');measureTrack()}
+   pourRender({sz:glassSize(),srcX:.17,srcY:-.32,t:0,q:1.88,fill:.5})
+ }catch(e){console.error('Highball',e);html.classList.add('flat');measureTrack()}
 }
 function thePour(q,rest,t,still){
  if(html.classList.contains('flat')||!levels)return {active:false,pose:rest,open:0,fly:0,drain:0};
@@ -812,201 +811,426 @@ function thePour(q,rest,t,still){
  return {active,pose:mixPose(pose,rest,end),open:opened,fly:q<3.43?fly:0,drain:q<3.43?(1.69-level)/3.27:0,heightInGlass,tip,leave}
 }
 let pourRender;
-const pourShader=`
-varying vec2 uv0;
-uniform sampler2D soda, glass, chip, cube;
-uniform vec2 span,source;
-uniform float time, fill, flow, lead, tail, kind;
-float sat(float v){return clamp(v,0.,1.);}
-float sq(float a){return a*a;}
-float hash(vec2 p){vec3 u=fract(vec3(p.xyx)*.1031);u+=dot(u,u.yzx+33.33);return fract((u.x+u.y)*u.z);}
-float fb(vec2 p){
- vec2 a=floor(p),f=fract(p);f=f*f*(3.-2.*f);
- return mix(mix(hash(a),hash(a+vec2(1.,0.)),f.x),mix(hash(a+vec2(0.,1.)),hash(a+vec2(1.)),f.x),f.y);
-}
-vec3 tone(vec3 col){
- if(kind<.5)return col*vec3(.86,.64,.65);
- float v=dot(col,vec3(.49,.39,.12));
- if(kind<1.5)return vec3(1.45,.52,.06)*sqrt(v)+col.g*.6;
- if(kind>4.5)return vec3(1.16,.33,.51)*sqrt(v)+col.g*.56;
- if(kind>3.5)return vec3(1.45,.89,.06)*sqrt(v)+col.g*.55;
- if(kind>2.5)return vec3(.56,.08,.79)*sqrt(v)+col.g*.6;
- return vec3(.73,.97,.20)*sqrt(v)+col.g*.57+vec3(.017,.12,.07);
-}
-float bubbles(vec2 p,float freq){
- vec2 v=p*freq;
- vec2 id=floor(v);
- float r=hash(id);
- vec2 d=fract(v)-.5+.29*vec2(cos(37.*r),sin(r*42.));
- float rad=.035+.155*pow(r,4.);
- return (1.-smoothstep(rad-.055,rad+.02,length(d)))*(.52+.48*sat(d.y/rad));
-}
-vec4 ice(sampler2D pic, vec2 p,float turn,float size){
- float c=cos(turn),s=sin(turn);
- vec2 tex=.5+mat2(c,s,-s,c)*p/size;
- if(any(greaterThan(abs(tex-.5),vec2(.5))))return vec4(0.);
- return texture2D(pic,tex);
-}
-void main(){
- // Coordinate space measured in glass heights, down is positive.
- vec2 p=vec2((uv0.x-.5)*span.x,(1.-uv0.y)*span.y-1.42);
- float x=p.x,y=p.y, a=abs(x);
- if(a>.33||y>1.1||(y<0.&&(flow<=0.||y<source.y-.02||x<-.07||x>source.x+.066))){gl_FragColor=vec4(0.);return;}
- float h=.866-fill*.707;
- float ripple=.003*sin(x*74.-time*6.)+.002*sin(x*109.+time*4.)+.003*(fb(vec2(x*98.,time*3.))-.5);
- float curve=sqrt(max(0.,1.-sq(x/.22)));
- float impact=exp(-sq(x/.062));
- float top=h+.018*curve+ripple*(flow+.35)-(.013+.019*sin(x*24.-time*5.))*impact*flow;
- float radius=.238-.047*y;
- float edge=radius-a;
- float bottom=.853+.029*curve;
- vec3 col=vec3(.05,.074,.114);
- float alpha=.69*exp(-sq((y-.968)/.041))*exp(-sq(x/.246));
- vec2 gUV=vec2(.5+x/.644,y);
- vec4 g=vec4(0.);
- if(abs(x)<.281&&y>=.0&&y<1.){
-    g=texture2D(glass,gUV);
-    g.a*=(1.-smoothstep(.249-y*.041,.256-y*.040,a))*smoothstep(.002,.007,y)*(1.-smoothstep(.99,.996,y));
- }
- bool inside=edge>0.&&y>.035&&y<bottom;
- if(inside){
-   col=vec3(.17,.254,.32)+.33*vec3(.5,.7,1.)*pow(a/radius,4.);
-   alpha=.67;
-   // Ice rests on the base, then floats, constrained by the meniscus.
-   float base=min(.752,h+.112), bob=sin(time*2.35)*.007*flow;
-   vec4 c1=ice(cube,p-vec2(-.085,base+bob),.47+.4*fill,.256);
-   vec4 c2=ice(chip,p-vec2(.092,min(.70,h+.061)-bob),-1.31-fill*.21,.245);
-   vec4 c3=ice(cube,p-vec2(-.041+fill*.038,min(.543,h+.027)+bob),.08+fill*.56,.23);
-   float vis=.70;
-   col=mix(col,c1.rgb,vis*c1.a);col=mix(col,c2.rgb,vis*c2.a);col=mix(col,c3.rgb,vis*c3.a);
-   alpha=max(alpha,.95*max(c1.a,max(c2.a,c3.a)));
-   if(y>top&&fill>.0001){
-     float d=y-top;
-     float u=.5+x/(radius*2.04);
-     vec2 st=vec2(u,.115+(y-.15)*.987);
-     st.y-=min(.21,(1.-fill)*.24);
-     st.y=max(.145,st.y);
-     st.x+=.004*sin(66.*y+4.*time)*flow;
-     st+=.025*flow*exp(-d*10.)*vec2(fb(p*26.-time*2.)-.5,fb(p*34.+time*3.)-.5);
-     vec3 drink=tone(texture2D(soda,st).rgb);
-     float beerLine=.014+.023*flow+.004*fb(70.*p);
-     float t=d/beerLine;
-     vec2 head=vec2(.12+.73*u+.022*flow*sin(56.*p.y-time*4.),.023+.085*t);
-     vec3 foam=tone(texture2D(soda,head).rgb)*1.24+.15;
-     float rising=bubbles(vec2(x,y+time*.093),46.)+.8*bubbles(vec2(x,y+time*.166),87.);
-     drink+=vec3(.65,.46,.21)*rising;
-     drink+=.22*flow*vec3(1.,.51,.1)*exp(-d*12.)*exp(-sq(x/.089));
-     col=mix(foam,drink,smoothstep(.72,1.3,t));
-     col*=1.-.44*pow(a/radius,9.);
-     alpha=1.;
-   }
- }
- float centre=-.008+.009*sin(time*4.);
- if(flow>0.&&abs(x)<.165&&y>h-.149&&y<h+.02){
-    for(int k=0;k<23;k++){
-       float j=float(k);
-       float r=hash(vec2(j,7.)),v=fract(time*(1.63+r)+j*.372);
-       float cy=h-flow*(.16+.31*r)*v*(1.-v);
-       float cx=centre+(v*.15+.018)*sin(j*3.47);
-       float ds=length((p-vec2(cx,cy))*vec2(1.,.72+v*.54));
-       float m=(1.-smoothstep(.002*r,.002*r+.004,ds))*flow;
-       col=mix(col,tone(vec3(.87,.41,.13))+.55*smoothstep(.001,.0035,ds),m);alpha=max(alpha,m);
-    }
- }
- if(flow>0.&&y>=source.y-.01&&y<=top+.012){
-   float dy=y-source.y;
-   float len=max(.018,h-source.y);
-   // Ballistic trajectory. Gravity increases vertical speed and narrows the jet.
-   float tv=sat(dy/len),v=(sqrt(.025+tv)-.158114)/.85435;
-   float z=clamp(v,0.,1.);
-   float run=time*2.94;
-   float axis=mix(source.x+.014,centre,z);
-   float bend=fb(vec2(z*13.-run*2.,1.))-.5;
-   axis+=.005*bend*sin(z*3.14159);
-   float rad=(.041-.020*sqrt(z))*sqrt(flow)*(.91+.25*fb(vec2(z*16.-run*4.,1.8))+.09*sin(z*37.-run*7.));
-   rad*=mix(.55,1.,smoothstep(-.01,.014,dy));
-   float dist=(x-axis)/rad;
-   if(abs(dist)<1.02&&z<=lead&&z>=tail){
-     vec2 f=vec2(dist*1.35,z*7.-run*3.);
-     float n1=fb(f),n2=fb(2.71*f),n3=fb(f*7.1);
-     float nx=clamp(dist+(n1-.5)*.51+(n2-.5)*.26+(n3-.5)*.11,-1.,1.);
-     float depth=sqrt(max(0.,1.-nx*nx));
-     float glint=exp(-sq((nx+.64)/.095))+.62*exp(-sq((nx-.91)/.07))+.39*exp(-sq((nx-.21)/.051));
-     float transmission=pow(1.-depth*.91,1.35);
-     vec3 liquid=tone(texture2D(soda,vec2(.13+.22*nx+.32*n1,.46+.11*n2+.04*n3)).rgb);
-     vec3 jet=liquid*.53+tone(vec3(.77,.24,.046))*(.29+1.47*transmission);
-     jet+=vec3(1.,.96,.87)*glint*(.27+.79*n2)+vec3(.56,.38,.19)*bubbles(vec2(nx*3.,z*23.-run*7.),4.);
-     jet+=pow(abs(dist),12.)*vec3(.61,.46,.26);
-     float op=smoothstep(-.01,.004,dy)*(1.-smoothstep(.88,1.02,abs(dist)))*(1.-smoothstep(top-.009,top+.011,y));
-     col=mix(col,jet,op);alpha=max(alpha,op);
-   }
- }
- if(flow>0.&&tail==0.&&lead>=1.&&y>source.y-.019&&y<h&&abs(x-source.x)<.22){
-    for(int j=0;j<7;j++){
-      float r=hash(vec2(17.,float(j))),v=fract(float(j)*.173+time*(1.4+r));
-      float u=v*v;vec2 dp=p-vec2(source.x-(.135+.063*r)*v,source.y+u*(h-source.y));
-      float d=length(dp*vec2(1.,.56));
-      float m=flow*(1.-smoothstep(.007*r,.007*r+.003,d))*smoothstep(.0,.28,v);
-      col=mix(col,tone(vec3(1.,.39,.14))+.5*smoothstep(.002,.006,d),m);alpha=max(alpha,m);
-    }
- }
- if(tail>.65&&tail<1.){
-    float dropT=(tail-.65)/.35;
-    vec2 dist=p-source-vec2(-.136*dropT,(top-source.y)*dropT*dropT);
-    float mask=1.-smoothstep(.009,.015,length(dist*vec2(1.,.72)));
-    col=mix(col,tone(vec3(.86,.27,.12))+.17,mask);alpha=max(alpha,mask);
- }
- if(g.a>.003){
-   // Retain refracted detail in the thick base, side walls, and front rim.
-   float rim=smoothstep(.0,.018,y-.036);
-   float rimTop=1.-smoothstep(.057,.071,y);
-   float wall=smoothstep(-.032,.006,a-radius);
-   float foot=smoothstep(.865,.923,y);
-   float contrast=sat(3.*(g.b-.63));
-   float pure=max(max(wall,foot),rimTop*(y<.036&&inside?.24:1.));
-   float power=mix(y>top?.1:.37,1.,pure);
-   if(y<.038&&flow>0.&&abs(x)<.19)power*=.09;
-   col=mix(col,g.rgb,g.a*power);
-   col+=g.a*(1.-pure)*contrast*contrast*vec3(.12,.145,.16);
-   alpha=max(alpha,g.a*(inside?1.:.96));
- }
- gl_FragColor=vec4(col*alpha,alpha);
-}`;
-function setupPour(){
- const renderer=new THREE.WebGLRenderer({canvas:liquidCanvas,alpha:true,antialias:false,powerPreference:'low-power'});
- const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-1,1,1,-1,.1,3);
- camera.position.z=1;
- const uniforms={};
- for(let name of ['time','fill','kind','flow','lead','tail'])uniforms[name]={value:0};
- for(let name of ['span','source'])uniforms[name]={value:new THREE.Vector2()};
- for(const [name,n] of [['soda',13],['glass',12],['chip',6],['cube',7]]){
-   const image=library[n],tex=new THREE.Texture(image);tex.flipY=false;
-   if(image.naturalWidth)tex.needsUpdate=true;else image.addEventListener('load',()=>{tex.needsUpdate=true;requestDraw()},{once:true});
-   uniforms[name]={value:tex}
- }
- const mat=new THREE.ShaderMaterial({vertexShader:'varying vec2 uv0; void main(){ uv0=uv; gl_Position=vec4(position.xy,0.,1.); }',fragmentShader:pourShader,uniforms});
- scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),mat));
- let prevSize=0;
- return function({sz,srcX,srcY,t,q,fill}){
-   const s=Math.ceil(Math.min(small?620:910,sz*Math.min(small?1.55:2.0,Math.max(1.5,devicePixelRatio))));
-   if(s!==prevSize){renderer.setSize(Math.ceil(s*1.52),Math.ceil(s*2.55),false);prevSize=s}
-   uniforms.span.value.set(1.52,2.55);uniforms.source.value.set(srcX,srcY);
-   uniforms.fill.value=fill;uniforms.time.value=t;uniforms.kind.value=current;
-   uniforms.flow.value=ramp(q,1.33,1.55)*(1-ramp(q,2.34,2.50));
-   uniforms.lead.value=ramp(q,1.33,1.42);uniforms.tail.value=ramp(q,2.415,2.50);
-   renderer.render(scene,camera)
- }
-}
 function pourFrame(q,t,mouthX,mouthY,params){
  const cv=liquidCanvas;
  const sz=glassSize(),dx=glassX();
  const out=ramp(q,3.015,3.48),intro=ramp(q,1.045,1.322);
  const y0=glassTop()+sceneH*(1-intro+out)*.54;
- const fill=params.heightInGlass*ramp(q,1.42,1.515);
+ const fill=clamp(params.heightInGlass);
  if(!drawingPour){cv.style.display='block';drawingPour=true}
- cv.style.width=sz*1.52+'px';cv.style.height=sz*2.55+'px';
- cv.style.transform='translate3d('+(dx-.76*sz)+'px,'+(y0-1.42*sz)+'px,0)';cv.style.opacity=intro*(1-out);
+ cv.style.width=sz*.86+'px';cv.style.height=sz*2.18+'px';
+ cv.style.transform='translate3d('+(dx-.43*sz)+'px,'+(y0-1.09*sz)+'px,0)';cv.style.opacity=intro*(1-out);
  pourRender({sz,srcX:(mouthX-dx)/sz,srcY:(mouthY-y0)/sz,t,q,fill})
+}
+
+// Crystal highball. Coordinates are in glass heights, +Y up. The jar and
+// highball cameras share an exact, projected point at the lower rim.
+function setupPour(){
+ const T=THREE,V=T.Vector3, scene=new T.Scene(),view=new T.OrthographicCamera(-.43,.43,1.59,-.59,.1,9);
+ const renderer=new T.WebGLRenderer({canvas:liquidCanvas,alpha:true,antialias:true,powerPreference:'low-power'});
+ const sin=.156,cos=Math.sqrt(1-sin*sin);
+ view.position.set(0,.5+sin*4,cos*4);view.lookAt(0,.5,0);
+ const bake={"size":[0.21,0.186,0.203,0.181],"fps":40,"track":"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"};
+ const bytes=Uint8Array.from(atob(bake.track),s=>s.charCodeAt(0));
+ const track=new Int16Array(bytes.buffer),stride=1+7*bake.size.length;
+ const norm=1/32767;
+ const textures=[13,6,7].map(i=>{
+   const im=library[i],map=new T.Texture(im);
+   map.flipY=false;
+   if(im.naturalWidth)map.needsUpdate=true;
+   else im.addEventListener('load',()=>{map.needsUpdate=true;requestDraw()},{once:true});
+   return map
+ });
+ const glassDrops=beads(.625);
+ // A tap on the full glass excites its first damped slosh mode.
+ let impulse=0,velocity=0,prior=0;
+ window.addEventListener('pointerdown',event=>{
+   if(!drawingPour||reduced.matches||modal.open||shotTime<2.53||shotTime>3.07||pausedAt!==null)return;
+   const dx=(event.clientX-glassX())/glassSize(),dy=(event.clientY-glassTop())/glassSize();
+   if(Math.abs(dx)<.25&&dy>0&&dy<1)velocity=dx>0?-1.68:1.68
+ },{passive:true});
+ const U={
+   slope:{value:0},
+   clock:{value:0},h:{value:.083},head:{value:0},flow:{value:0},hit:{value:0},swash:{value:0},
+   tint:{value:new V()},honey:{value:new V()},foam:{value:new V()},light:{value:new V()},
+   drink:{value:textures[0]},frost:{value:textures[1]},condensation:{value:glassDrops}
+ };
+ const palette=[
+   [[.112,.009,.006],[.82,.176,.017],[1.,.783,.506],[1.,.401,.09]],
+   [[.66,.135,.008],[1.,.738,.091],[1.,.91,.64],[1.,.67,.073]],
+   [[.126,.27,.041],[.766,.935,.184],[.967,1.,.767],[.85,1.,.25]],
+   [[.135,.011,.154],[.802,.14,.551],[1.,.778,.904],[1.,.217,.551]],
+   [[.62,.243,.008],[1.,.889,.139],[1.,.96,.72],[1.,.799,.1]],
+   [[.503,.045,.092],[1.,.512,.422],[1.,.87,.776],[1.,.578,.438]]
+ ];
+ const common=`
+ uniform float clock,h,head,flow,hit,swash,slope;
+ uniform vec3 tint,honey,foam,light;
+ uniform sampler2D drink,frost,condensation;
+ varying vec3 w,n,p;
+ varying vec2 st;
+ float sat(float a){return clamp(a,0.,1.);}
+ float sq(float a){return a*a;}
+ float bell(float a,float m,float d){return exp(-sq((a-m)/d));}
+ float hash(vec2 v){vec3 a=fract(vec3(v.xyx)*.1031);a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
+ float fb(vec2 v){
+    vec2 i=floor(v),f=fract(v);f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y);
+ }
+ float strip(float a,float x,float size,float soft){return 1.-smoothstep(size,size+soft,abs(a-x));}
+ vec3 studio(vec3 r){
+    float a=atan(r.x,r.z)+r.y*.13;
+    float b=r.y;
+    float f=bell(b,.13,.89);
+    float box=strip(a,-1.37,.096,.042)*.68+strip(a,-1.66,.015,.027)*.8+strip(a,1.61,.042,.063)*.83;
+    float k=box*f+bell(a,-2.59,.17)*.86+bell(a,2.52,.086)*1.23+bell(a,1.26,.245)*.24;
+    k+=bell(b,.84,.12)*.67+bell(b,-.76,.087)*.39+bell(a,-.94,.41)*bell(b,.41,.33)*.27;
+    return vec3(.766,.895,1.)*k+vec3(.998,.918,.82)*(bell(a,1.85,.088)*.53+bell(b,.41,.018)*.32);
+ }
+ float film(vec2 a){return hash(floor(a*vec2(2221.,1849.)))-.5;}
+ // Propagating gravity waves and a capillary rise at the wall.
+ float wave(vec2 x){
+    float d=length(x-vec2(hit,.017)), r=length(x);
+    float crest=.016*sin(61.*d-15.*clock)*exp(-5.*d)+.007*cos(32.*x.x-10.*clock+sin(28.*x.y));
+    return slope*x.x+swash*crest+flow*(.025*bell(d,.061,.027)-.019*bell(d,0.,.031))+.009*smoothstep(.192+.04*h,.215+.04*h,r);
+ }
+ float froth(vec2 pos){
+   float k=fb(pos*32.+vec2(clock*.47,clock*.63));
+   return head*(.53+.21*k+.086*sin(83.*pos.y+clock*4.)+.51*smoothstep(.13,.244,length(pos))+.32*flow*bell(length(pos-vec2(hit,.017)),.064,.061));
+ }
+ `;
+ const vertex=(motion='')=>common+`
+ void main(){
+   p=position;st=uv;
+   n=mat3(modelMatrix)*normal;
+   w=(modelMatrix*vec4(position,1.)).xyz;
+   ${motion}
+   gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);
+ }`;
+ const fragment=body=>common+`
+ void main(){
+   vec3 N=normalize(n);
+   vec3 eye=vec3(0.,.156,.98776),R=reflect(-eye,N);
+   float nv=abs(dot(N,eye)),edge=pow(1.-sat(nv),3.);
+   float grain=film(w.xy);
+   ${body}
+ }`;
+ function part(name,geom,order,frag,options={}){
+   const obj=new T.Mesh(geom,new T.ShaderMaterial({
+    uniforms:{...U,...options.uniforms},vertexShader:(options.uniforms?.lip?'uniform vec3 lip;uniform float duration,beginJet,endJet;':'')+vertex(options.motion),fragmentShader:fragment(frag),
+    transparent:true,depthWrite:!!options.depth,side:options.side??T.FrontSide
+   }));
+   obj.name=name;obj.renderOrder=order;obj.frustumCulled=false;scene.add(obj);return obj
+ }
+ // Closed spun wall with fire-polished rim, a thick inset heel and 32 flutes.
+ const profile=[[.012,.0001],[.012,.154],[.009,.182],[.004,.185],[.002,.189],[.002,.202],
+ [.005,.209],[.009,.215],[.015,.219],[.024,.221],[.036,.221],[.061,.222],[.069,.222],
+ [.074,.221],[.077,.222],[.081,.223],[.086,.223,.001],[.114,.225,.005],[.18,.228,.0055],
+ [.27,.232,.005],[.35,.234,.0035],[.396,.236,.001],[.422,.237],[.664,.247],[.941,.258],
+ [.984,.26],[.992,.2606],[.996,.26],[.998,.258],[1,.255],[1,.252],[.998,.249],[.995,.2478],
+ [.991,.2475],[.985,.248],[.959,.251],[.92,.251],[.64,.24],[.41,.231],[.202,.222],
+ [.133,.219],[.113,.217],[.103,.215],[.095,.211],[.089,.203],[.085,.194],[.083,.18],[.083,.0001]];
+ const wall=lathe(profile,288,32);
+ const glassMat=`
+    float y=w.y,u=atan(w.x,w.z)/6.283185+.5;
+    float lit=smoothstep(.05,.24,nv);
+    vec4 D=texture2D(condensation,vec2(u*1.32,y*.998));
+    vec2 tilt=D.xy*2.-1.;
+    float drop=D.a*smoothstep(.017,.31,D.b)*.88*smoothstep(.065,.12,y)*(1.-smoothstep(.96,.992,y));
+    float foot=1.-smoothstep(.078,.092,y);
+    float fillBase=smoothstep(.084,.137,h);
+    if(y>.078&&y<.088&&length(w.xz)<.202&&fillBase>.06)discard;
+    float lip=smoothstep(.985,.996,y);
+    float rib=sin(201.06*u);
+    float distortion=.012*sin(16.*y+u*6.)+.009*sin(72.*u+y*4.)+.004*grain;
+    vec3 r=reflect(-eye,normalize(N+vec3(distortion+tilt.x*drop*.46,tilt.y*drop*.42,0.)));
+    vec3 env=studio(r);
+    if(abs(N.y)>.96&&foot>.0)env=vec3(.07,.135,.20)+.21*bell(w.x,-.14,.02);
+    float border=bell(y,.011,.0034)+.91*bell(y,.074,.004)+.85*bell(y,.085,.004)+bell(y,.995,.002);
+    float spec=dot(env,vec3(.32,.41,.27));
+    float cut=clamp(.31*foot+.72*lip+.66*edge+.2*border,0.,1.);
+    vec3 iceBlue=vec3(.45,.677,.823);
+    vec3 col=vec3(.06,.131,.182)+iceBlue*(.15+.37*nv+.18*grain);
+    float caustic=bell(y,.039,.013)*(.55+.41*sin((u-.5)*61.+.84))+.14*abs(rib)*foot*smoothstep(.17,.211,length(w.xz));
+    vec3 wallLight=vec3(.99,.96,.91)*border*(.25+.26*cos(u*74.))+caustic*vec3(.36,.52,.71);
+    col*=.61-.34*edge;
+    col+=wallLight+env*(.81+.29*edge)+vec3(.41,.64,.83)*edge*.6;
+    col+=drop*(.39*bell(tilt.y,-.52,.25)+.54*bell(tilt.y,.76,.2)+.72*bell(length(tilt-vec2(-.29,.55)),0.,.25));
+    float a=.035+cut+.56*spec+.15*caustic+.46*drop+.066*bell(w.x,-.135,.046);
+    if(!gl_FrontFacing){a*=.63;drop=0.;}
+    if(y<.087){
+       float grad=smoothstep(.002,.084,y);
+       float stripe=bell(y,.009,.004)+bell(y,.072,.005);
+       col=mix(col,vec3(.028,.078,.14)+env*.83+stripe*.71+.32*bell(w.x,-.094,.117),.73);
+       col+=light*.38*grad*fillBase*(.29+.88*abs(rib));
+       a+=.19;
+    }
+    col+=vec3(.36,.43,.51)*(bell(y,.997,.0019)+.63*bell(y,.989,.0016));
+    if(y>.091&&y<h+head&&w.z>0.){
+       col+=light*.24*(1.-nv);a*=.78;
+    }
+    gl_FragColor=vec4(col,min(.985,a));
+ `;
+ part('Crystal · back wall',wall,1,glassMat,{side:T.BackSide});
+ part('Crystal · front wall',wall,13,glassMat);
+ // Contact shadow, dispersed light reflected by the foot.
+ const shadow=part('Refracted light',new T.PlaneGeometry(.82,.14),0,`
+    float d=length(vec2(p.x*3.65,p.y*23.));
+    float band=bell(d,.756,.109);
+    gl_FragColor=vec4(mix(vec3(.009,.027,.047),light,band*.63),exp(-d*d*1.9)*.78);
+ `);
+ shadow.position.set(0,.004,0);
+ // Carve rounded, slightly uneven corners into four independent ice meshes.
+ function cubeGeometry(size,k){
+   const g=new T.BoxGeometry(size,size,size,14,14,14);
+   const pos=g.attributes.position,normal=g.attributes.normal;
+   const a=new V(),b=new V(),r=.022+k*.001,half=size*.5-r;
+   for(let j=0;j<pos.count;j++){
+     a.fromBufferAttribute(pos,j);b.copy(a).clampScalar(-half,half);a.sub(b).normalize();
+     const x=b.x*31+k,y=b.y*35,z=b.z*37;
+     const wav=Math.cos(x*2.5+y)*Math.sin(z+x)*.0016+.0022*Math.sin(z*2.-y)*Math.cos(y+x);
+     b.addScaledVector(a,r+wav);
+     pos.setXYZ(j,b.x,b.y,b.z);
+     a.x+=.062*Math.sin(y*3.5+z);a.y+=.068*Math.sin(z*3.-x);a.z+=.056*Math.cos(x*2.5-y);
+     a.normalize();normal.setXYZ(j,a.x,a.y,a.z)
+   }
+   return g
+ }
+ const iceMat=`
+   vec3 normalFace=normalize(cross(dFdx(w),dFdy(w)));
+   vec2 a=vec2(dot(p,vec3(3.1,.53,1.65)),dot(p,vec3(-.3,3.04,.64)));
+   float k=fb(a*17.);
+   vec2 tc=.5+a*.81;
+   tc+=.012*vec2(k,fb(a*23.))-.006;
+   vec3 sampleIce=texture2D(frost,clamp(tc,.17,.83)).rgb;
+   float fog=dot(sampleIce,vec3(.35,.4,.25));
+   vec3 cut=normalize(mix(N,normalFace,.28)+vec3(fog-.5,k-.5,0.)*.067);
+   vec3 env=studio(reflect(-eye,cut));
+   float frostLine=bell(k,.5,.016)*smoothstep(.49,.84,fb(a*6.));
+   float vein=bell(abs(a.x+.42*a.y)+.018*k,.085,.0024)*fb(a*9.);
+   vec3 box=abs(p);
+   float side=1.-sat(dot(cut,eye));
+   float width=length(max(box-.057,vec3(0.)));
+   vec3 color=mix(vec3(.023,.089,.143),vec3(.74,.89,.984),sat(fog*.85+.17*cut.y+.08*grain));
+   color*=.71+.27*k+.17*sin(7.*cut.y);
+   color+=env*.54+vec3(.44,.574,.646)*side*side+.6*vein+.32*frostLine;
+   color+=vec3(.32,.39,.46)*bell(width,.039,.0035)*(.29+.71*k);
+   float wet=smoothstep(-.007,.021,h+wave(w.xz)-w.y);
+   color=mix(color,mix(tint,light,.05+fog*.52)+.37*env+frostLine*.25+color*.33,wet*.97);
+   color=mix(color,foam*(.6+.4*fog),bell(w.y,h+wave(w.xz),.009)*.58*smoothstep(.007,.025,head));
+   gl_FragColor=vec4(color,.97-.05*nv);
+ `;
+ const ice=bake.size.map((size,k)=>part('Hand-cut ice '+(1+k),cubeGeometry(size,k),3,iceMat,{depth:true,uniforms:{frost:{value:textures[1+k%2]}}}));
+ const other=new T.Quaternion();
+ function setIce(time){
+    const cursor=clamp(time*bake.fps/(track.length/stride-1))*(track.length/stride-1);
+    let a=Math.floor(cursor),f=cursor-a;
+    a*=stride;const b=Math.min(track.length-stride,a+stride);
+    const value=i=>lerp(track[a+i],track[b+i],f)*norm;
+    ice.forEach((obj,k)=>{
+      const i=1+7*k;
+      obj.position.set(value(i),value(i+1),value(i+2));
+      const set=(q,j)=>q.set(track[j+i+3]*norm,track[j+i+4]*norm,track[j+i+5]*norm,track[j+i+6]*norm).normalize();
+      set(obj.quaternion,a).slerp(set(other,b),f)
+    });
+    return value(0)
+ }
+ // Concentric rings form closed fluid and foam volumes. The same displaced
+ // interface drives the meniscus, the bases of the bubbles and the foam skirt.
+ function fluidGeometry(){
+    const rings=[[0,.0001],[0,1],[.03,1],[.3,1],[.7,1],[.93,1],[1,1]];
+    for(let j=23;j>=0;j--)rings.push([1,Math.max(.0001,j/24)]);
+    return lathe(rings,112,0)
+ }
+ const liquidMotion=`
+   float rise=wave(p.xz*(.214+.04*h))*smoothstep(.085,.2,h);
+   w.y=mix(.083,h+rise,p.y);
+   w.xz=p.xz*(.214+.040*w.y);
+ `;
+ const liquid=part('Soda · displaced volume',fluidGeometry(),6,`
+   float x=w.x,y=w.y;
+   float dist=max(0.,h+wave(w.xz)-y);
+   float side=abs(N.y);
+   float rim=1.-nv;
+   float radius=.214+.04*y;
+   float s=.5+x/(2.*radius);
+   vec2 warp=vec2(fb(w.xy*19.+clock*.91),fb(w.yz*13.-clock*.86))-.5;
+   vec2 uv=vec2(.07+s*.86,.17+(.925-y)*.905);
+   uv+=.021*warp*(1.+swash)+.006*vec2(sin(25.*y+clock*1.43),cos(35.*x-clock*1.63));
+   vec3 src=texture2D(drink,clamp(uv,.16,.989)).rgb;
+   float br=dot(src,vec3(.58,.32,.1));
+   float sparkle=smoothstep(.52,.99,br);
+   float beam=bell(x,-.166,.054)+.75*bell(x,.184,.042)+.62*bell(y,.113,.039);
+   float depth=clamp(w.z/radius,0.,1.);
+   vec3 col=mix(tint,honey,sat(.9*br+.17*beam+.16*rim-.12*depth));
+   col+=sparkle*light*.46+pow(rim,4.)*light*.27;
+   col+=.026*grain+.14*light*(1.-smoothstep(.003,.032,dist));
+   col*=.84+.24*beam+.28*br;
+   col+=studio(R)*.17*smoothstep(.42,.92,side);
+   col+=foam*flow*.32*exp(-9.*dist-33.*abs(w.x-hit));
+   float alpha=mix(.385,.935,smoothstep(.028,.218,dist));
+   col+=light*pow(.63*beam,1.45)*(.24+.34*br);
+   col*=vec3(1.,.94,.94);
+   gl_FragColor=vec4(col,alpha);
+ `,{motion:liquidMotion});
+ const foamMotion=`
+   vec2 a=p.xz*(.214+.04*h);
+   w.y=h+wave(a)+mix(-.004,froth(a),p.y);
+   w.xz=p.xz*(.2144+.04*w.y);
+ `;
+ const foamCap=part('Foam · crown and collar',fluidGeometry(),8,`
+   float u=atan(w.x,w.z)/6.283185+.5;
+   float v=p.y;
+   vec2 uv=vec2(u*1.74-.37,.139-.137*v);
+   uv+=.0035*vec2(sin(clock*1.4+w.y*75.),sin(w.x*118.+clock*1.06));
+   float top=smoothstep(.65,.95,v);
+   vec3 f=texture2D(drink,clamp(uv,vec2(.002,.002),vec2(.998,.139))).rgb;
+   float grainy=dot(f,vec3(.48,.36,.16));
+   float clustering=fb(w.xz*69.-clock*.25);
+   vec3 base=mix(honey*.73,foam,.43+.57*smoothstep(.0,.59,v));
+   vec3 col=base*(.58+.74*grainy+.115*grain)+foam*(clustering-.41)*.19;
+   col+=vec3(.23,.26,.26)*smoothstep(.77,.96,grainy)+.056*studio(R);
+   col*=.85+.18*nv+.14*top;
+   gl_FragColor=vec4(col,(.69+.3*smoothstep(.015,.28,v))*smoothstep(.0,.005,head));
+ `,{motion:foamMotion});
+ // Free jet with gravity, continuity of flux and a true moving cross section.
+ // p.y tracks the flight time, not the distance down the centre line.
+ const jetU={lip:{value:new V()},duration:{value:0},beginJet:{value:0},endJet:{value:0}};
+ const jetMotion=`
+    float c=mix(beginJet,endJet,p.y);
+    float tau=c*duration;
+    float vy=.71+67.2*tau;
+    float s=tau*32.-clock*4.;
+    float r=.037*sqrt(flow)*pow(1.37/(vy+.66),.39);
+    r*=1.+.082*sin(s*3.2)+.065*sin(s*7.+p.x*2.)+.047*cos(s*5.3+p.z*5.);
+    r*=mix(.78,1.,smoothstep(.0,.12,c));
+    float x=mix(lip.x,hit,c)+sin(c*3.14159)*.0032*cos(s*1.8);
+    float y=lip.y-.71*tau-33.6*tau*tau;
+    vec2 dx=normalize(vec2(duration*vy,-(lip.x-hit)));
+    w=vec3(vec2(x,y)+dx*p.x*r,.017*c+p.z*r);
+    n=normalize(vec3(p.x,-p.x*(lip.x-hit)/max(.071,duration*vy),p.z));
+ `;
+ const jetRings=[[0,.001]];
+ for(let j=0;j<=88;j++)jetRings.push([j/88,1]);
+ jetRings.push([1,.001]);
+ const jet=part('Gravity jet',lathe(jetRings,20,0),5,`
+    float d=p.x;
+    vec2 a=vec2(p.x*2.2,p.y*9.-clock*8.);
+    float grainJet=fb(a)*.56+.32*fb(a*2.7)+.12*fb(a*8.);
+    float x=clamp(d+(grainJet-.5)*.47,-1.,1.);
+    float refractLight=pow(abs(x),2.8);
+    vec3 col=mix(tint,honey,.19+refractLight*.57+grainJet*.56);
+    col+=light*(.1+.23*refractLight);
+    col+=studio(R)*(.33+.4*grainJet)+.16*foam*bell(x,.12,.041)*grainJet;
+    col+=foam*(bell(x,-.76,.109)*.89+bell(x,.74,.066)*.95+.18*bell(x,-.18,.093))*grainJet;
+    col+=.062*grain;
+    gl_FragColor=vec4(col,.948);
+ `,{side:T.DoubleSide,motion:jetMotion,uniforms:jetU});
+ // Droplets, foam cells and rising CO2 share a sphere shader. Particle sizes
+ // are measured in world units so the head keeps its scale as the screen changes.
+ const P={...U,pixels:{value:500},impactY:{value:0},fizz:{value:0}};
+ let seed=871;
+ const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+ function particles(name,count,order,mode){
+   const shape=new T.BufferGeometry(),seeds=[];
+   for(let i=0;i<count;i++)seeds.push(rand(),rand(),rand());
+   shape.setAttribute('position',new T.Float32BufferAttribute(seeds,3));
+   const m=new T.ShaderMaterial({uniforms:P,transparent:true,depthWrite:false,
+   vertexShader:common+`
+    uniform float pixels,impactY,fizz;
+    varying vec3 shell;
+    void main(){
+      vec3 a=position;
+      float phase=a.x*6.283185;
+      float r=.0011+.0059*pow(a.y,4.);
+      float fade=1.;
+      vec3 pos=vec3(0.);
+      if(${mode}==0){
+        // Rising bubbles travel at different velocities as their radius varies.
+        float z=fract(a.z+clock*(.16+.27*a.y));
+        float y=.084+z*.814;
+        float theta=phase*.5-1.57+.046*sin(9.*y+a.x*48.+clock*2.);
+        pos=vec3(sin(theta)*(.21+.04*y),y,cos(theta)*(.21+.04*y));
+        fade=fizz*smoothstep(.0,.024,h-y)*smoothstep(.0,.022,y-.083);
+      }else if(${mode}==1){
+        float d=sqrt(a.z)*(.209+.04*h);
+        vec2 xy=vec2(cos(phase),sin(phase))*d;
+        xy+=vec2(.004*cos(clock*.6+phase),.004*sin(clock*.67+phase))*swash;
+        float y=h+wave(xy)+froth(xy);
+        pos=vec3(xy.x,y-.001,xy.y);
+        r*=1.1;
+        fade=smoothstep(.0001,.016,head)*(.71+.26*sin(clock*3.+a.x*84.));
+      }else{
+        float u=fract(a.z+clock*(2.9+a.x*1.8));
+        float v=1.3+2.31*a.y;
+        float time=2.*u*v/67.2;
+        float d=.016+time*(.38+a.z*.85);
+        pos=vec3(hit+d*cos(phase),impactY+time*(v-33.6*time),.017+d*sin(phase));
+        r*=1.16;
+        fade=flow*(1.-smoothstep(.76,1.,u))*smoothstep(.05,.22,u)*smoothstep(.09,.141,h);
+      }
+      shell=vec3(fade,a.y,a.z);
+      gl_Position=projectionMatrix*viewMatrix*vec4(pos,1.);
+      gl_PointSize=clamp(r*2.*pixels,1.25,30.);
+    }`,
+   fragmentShader:common+`
+    varying vec3 shell;
+    void main(){
+      vec2 d=gl_PointCoord*2.-1.;
+      float r=length(d);if(r>=1.||shell.x<.009)discard;
+      float arc=bell(r,.72,.16);
+      float lightPt=bell(length(d-vec2(-.32,-.41)),.0,.29);
+      vec3 col=mix(honey,foam,.54+.42*d.y)*(.8+.22*d.y)+vec3(lightPt);
+      float a=(.24+.71*arc+.56*lightPt)*shell.x;
+      if(${mode}==1){
+        col=mix(honey*.68,foam,clamp(.65+.3*d.y+.29*arc+.28*shell.z,0.,1.))+lightPt*.46;
+        a=shell.x;
+      }
+      gl_FragColor=vec4(col,sat(a)*(1.-smoothstep(.75,1.,r)));
+    }`});
+   const pts=new T.Points(shape,m);pts.name=name;pts.renderOrder=order;pts.frustumCulled=false;scene.add(pts);return pts
+ }
+ const gas=particles('Carbonation',905,7,0);
+ const cells=particles('Foam · individual bubbles',1750,9,1);
+ const splash=particles('Splash droplets',72,10,2);
+ let prevSize=0;
+ return function render({sz,srcX,srcY,t,q,fill}){
+   const s=Math.ceil(Math.min(small?660:965,sz*Math.min(small?1.78:2.1,Math.max(1.55,devicePixelRatio))));
+   if(s!==prevSize){renderer.setSize(Math.ceil(s*.86),Math.ceil(s*2.18),false);prevSize=s;P.pixels.value=s}
+   const elapsed=(q-1.33)/.45;
+   const h=setIce(elapsed);
+   let dt=Math.max(0,Math.min(t-prior,.062));prior=t;
+   if(q<2.51||reduced.matches)impulse=velocity=0;
+   while(dt>.000001){
+     const step=Math.min(dt,1/120);
+     velocity-=step*(191*impulse+4.35*velocity);impulse+=step*velocity;dt-=step;
+   }
+   U.slope.value=impulse;
+   for(const cube of ice){
+     const above=ramp(cube.position.y-h,-.19,-.094);
+     cube.position.y+=above*impulse*cube.position.x*.9;
+     cube.rotateZ(above*impulse*.61)
+   }
+   const head=ramp(elapsed,.162,.81)*(.012+.044*Math.exp(-Math.max(0,elapsed-2.29)*1.64));
+   const flow=ramp(q,1.33,1.54)*(1-ramp(q,2.333,2.481))*(.71+.29*Math.sqrt(4.*fill*(1.-fill)));
+   const strength=ramp(elapsed,.144,.47)*(1-ramp(elapsed,2.4,3.47));
+   const hit=-.013+.026*Math.sin(elapsed*4.3);
+   U.clock.value=t;U.h.value=h;U.head.value=head;U.flow.value=flow;U.hit.value=hit;U.swash.value=strength;
+   const colors=palette[current];
+   for(const [i,k] of ['tint','honey','foam','light'].entries())U[k].value.fromArray(colors[i]);
+   const start=.5+(.512-srcY)/cos;
+   const impact=Math.max(h+head*.62,.083);
+   const duration=(Math.sqrt(.71**2+134.4*Math.max(.001,start-impact))-.71)/67.2;
+   jetU.lip.value.set(srcX+.014,start,0);
+   jetU.duration.value=duration;
+   jetU.beginJet.value=clamp((elapsed-2.56)/duration);
+   jetU.endJet.value=clamp(elapsed/duration);
+   P.impactY.value=impact;P.fizz.value=ramp(elapsed,.15,.3);
+   jet.visible=elapsed>0&&jetU.beginJet.value<1&&jetU.endJet.value>0&&flow>.0003;
+   splash.visible=flow>.005;gas.visible=liquid.visible=h>.084;
+   cells.visible=foamCap.visible=head>.0005;
+   renderer.render(scene,view)
+ }
 }
 
 const insideTabs=$$('.chapter'),insideArt=$$('.air img');
