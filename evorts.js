@@ -353,7 +353,7 @@ function requestDraw(){pending=true;if(begin&&!frameId)frameId=requestAnimationF
 function draw(now){
  frameId=0;
  const dt=Math.max(.001,Math.min(.046,(now-prev)/1000));prev=now;
- const rawY=Math.max(0,scrollY),still=reduced.matches;
+ const rawY=isHome&&play?playbackScroll(now):Math.max(0,scrollY),still=reduced.matches;
  // Filter touch scroll samples only when the model is pinned. Avoid lag at anchors.
  const follow=small&&isHome&&!still&&!play&&!playHead&&Math.abs(rawY-followY)<sceneH;
  followY=follow?lerp(followY,rawY,1-Math.exp(-dt/.046)):rawY;
@@ -410,7 +410,7 @@ function draw(now){
 }
 function queueNext(still){
  if(isHome&&phase>=pathEnd()+.04&&!change)return;
- pending=false;if((!still&&!modal.open)||turn||change||(!drag&&Math.abs(velocity)>.005))frameId=requestAnimationFrame(draw);
+ pending=false;if((!still&&!modal.open)||play||turn||change||(!drag&&Math.abs(velocity)>.005))frameId=requestAnimationFrame(draw);
 }
 function connect(){
  window.addEventListener('resize',measure);
@@ -471,18 +471,7 @@ async function start(){
  $('#glass').addEventListener('webglcontextlost',()=>{model=staticProduct();model.select(current);requestDraw()},{once:true});
  if(isHome){initTrack();applyFlavor(0);warmGlass()}else{initInside();measure()}
  connect();initialScroll=scrollY;begin=prev=performance.now();draw(begin);document.body.classList.add('ready');
- initUI()
-}
-
-function initUI(){
- setupNav();
- $('#sound').onclick=toggleAudio;
- if(!isHome)return;
- let popped=false;
- window.addEventListener('scroll',()=>{
-   if(scrollY>trackTop+sceneH*.73&&!popped){fx('open');popped=true}
-   if(scrollY<trackTop+sceneH*.56)popped=false
- },{passive:true});
+ setupNav()
 }
 let enabled=false,ac;
 function toggleAudio(){
@@ -531,11 +520,24 @@ function showJar({x,cy,scale=1,roll=0,pitch=.02,open=0,t,angle=0,i=0,dark=1,fly=
  shadow.style.transform='translateY('+(-bob*size)+'px) scale('+(1-bob*6)+')';
  return model.draw({pixels:size,spin:angle,roll,pitch,open,t,fly,drain});
 }
-let play=0,playHead=0,pausedAt=null;
+let play=false,playHead=0,pausedAt=null,playStart=0;
+function parkScene(q){
+ followY=trackTop+q*sceneH;
+ window.scrollTo({top:followY,behavior:'instant'})
+}
+// During playback, use the render clock while both layers stay pinned.
+// Move the document only at the boundary or on handoff to a gesture.
+function playbackScroll(now){
+ playHead=clamp((now-playStart)/1000*.45/3)*3;
+ if(playHead>=3)autoplayScene(true);
+ return trackTop+(play?playHead:3)*sceneH
+}
 function autoplayScene(stop=false){
  const control=$('.replay');
  if(play||stop){
-  cancelAnimationFrame(play);play=0;
+  if(play)parkScene(playHead);
+  play=false;
+  if(stop)playHead=0;
   pausedAt=playHead?(performance.now()-begin)/1000:null;
   control.classList.remove('playing');
   control.setAttribute('aria-label',playHead?'Продолжить':'Воспроизвести сцену');
@@ -543,17 +545,12 @@ function autoplayScene(stop=false){
  }
  const from=playHead&&Math.abs(playHead-phase)<.05?playHead:0;
  pausedAt=null;
- const start=performance.now();
+ playHead=from;
+ playStart=performance.now()-from*1000/.45;
+ parkScene(from);
+ play=true;requestDraw();
  control.classList.add('playing');control.setAttribute('aria-label','Пауза');$('.playText').textContent='Пауза';
- function frame(n){
-   const elapsed=(n-start)/1000;
-   const e=from+elapsed*.45;
-   const q=Math.min(3,e);
-   playHead=q;
-   window.scrollTo({top:trackTop+q*sceneH,behavior:'instant'});
-   if(q<3)play=requestAnimationFrame(frame);else{playHead=0;autoplayScene(true)}
- }
- play=requestAnimationFrame(frame)
+
 }
 function measureTrack(){
  trackTop=track.offsetTop;sceneH=$('.cinema').offsetHeight;
@@ -561,7 +558,6 @@ function measureTrack(){
 }
 function initTrack(){
  const stop=()=>{
-   playHead=0;
    if(play||pausedAt!==null)autoplayScene(true)
  };
  $('.replay').onclick=()=>autoplayScene();
@@ -571,9 +567,8 @@ function initTrack(){
  document.addEventListener('keydown',e=>{if(!e.target.closest('.replay'))stop()});
  function watch(){
    const skip=reduced.matches||html.classList.contains('flat');
-   const q=skip&&!html.classList.contains('flat')?2:0;
-   window.scrollTo({top:trackTop+q*sceneH,behavior:'instant'});
-   if(!skip)autoplayScene()
+   const q=html.classList.contains('flat')?0:2;
+   if(skip)parkScene(q);else autoplayScene()
  }
  $('.pourLink').onclick=e=>{
    if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
@@ -584,8 +579,7 @@ function initTrack(){
  if(location.hash==='#pour')requestAnimationFrame(watch);
 
  function go(n){
-   if(!html.classList.contains('flat')&&n===2&&shotTime>2.45){
-     window.scrollTo({top:trackTop+sceneH*1.26,behavior:'instant'});
+   if(!reduced.matches&&!html.classList.contains('flat')&&n===2&&shotTime>2.45){
      playHead=1.26;phase=1.26;autoplayScene();return
    }
    window.scrollTo({top:n===-1?height:trackTop+n*sceneH,behavior:reduced.matches?'instant':'smooth'})
@@ -609,7 +603,9 @@ const layouts=[
  [[14,22,18,-20],[86,69,18,40],[14,78,11,-40],[92,21,9,30]]
 ];
 function renderTrack(scroll,t,still,dt){
+ const previousPhase=phase;
  phase=(scroll-trackTop)/sceneH;
+ if(previousPhase<=.73&&phase>.73&&phase<1.25)fx('open');
  const flat=html.classList.contains('flat');
  const shot=advancePour(phase,dt,still||flat);
  if(pausedAt!==null)t=pausedAt;
