@@ -53,8 +53,9 @@ function botanical(c,kind,X,Y,k){
   c.restore()
 }
 function printWrap(f,i){
-  const c=surface(3072,1536),w=4096,h=2048,x=2048,y=1024;
-  c.scale(.75,.75);const cream='#fff2d4', gold='#efbe76',base=f.ink;
+  const res=narrow.matches?.5:.75;
+  const c=surface(4096*res,2048*res),w=4096,h=2048,x=2048,y=1024;
+  c.scale(res,res);const cream='#fff2d4', gold='#efbe76',base=f.ink;
   c.fillStyle=base;c.fillRect(0,0,w,h);
   c.textAlign='center';c.fillStyle=cream;c.strokeStyle=cream;
   const line=(text,X,Y,font,spacing=0)=>{
@@ -280,8 +281,8 @@ function makeJar(canvas,flavors){
       uniforms.decal.value=tex[i]||(tex[i]=printWrap(flavors[i],i));
       uniforms.liquid.value.set(...flavors[i].liquid);uniforms.variety.value=i; },
     prepare(i){if(!tex[i])tex[i]=printWrap(flavors[i],i);renderer.initTexture(tex[i])},
-    draw({spin,roll,pitch,open,t,fly=0,drain=0}){
-      const s=Math.min(1440,Math.round(canvas.clientWidth*Math.min(2.25,Math.max(1.28,window.devicePixelRatio))));
+    draw({spin,roll,pitch,open,t,fly=0,drain=0,pixels}){
+      const s=Math.min(1440,Math.round(pixels*Math.min(narrow.matches?1.8:2.25,Math.max(1.28,window.devicePixelRatio))));
       if(size!==s && s>1){size=s;renderer.setSize(s,s,false)}
       uniforms.drain.value=drain;uniforms.time.value=t;camera.position.z=10.5+open*.84;tilt.rotation.set(pitch,0,roll,'ZXY');
       jar.rotation.y=spin;
@@ -291,7 +292,7 @@ function makeJar(canvas,flavors){
       lid.rotation.set(.23*open+fly*2.7,-open*4.8,-.18*open-fly*.48);
       renderer.render(scene,camera);
       if(fly>.9){
-        const mouth=tilt.localToWorld(new THREE.Vector3(-.60,2.015,.07)).project(camera);
+        const mouth=tilt.localToWorld(new THREE.Vector3(-.69,2.044,.08)).project(camera);
         return [(1+mouth.x)*.5,(1-mouth.y)*.5]
       }
     }
@@ -303,6 +304,7 @@ const flavors=[{"en":"Cherry Cola","name":"Вишнёвая кола","ink":"#d6
 const html=document.documentElement,hero=$('.hero'), product=$('#product'),grip=$('#grip'),words=$$('.word>span'),fruits=$$('.fruit'),library=$$('#library img'), reduced=matchMedia('(prefers-reduced-motion: reduce)'),narrow=matchMedia('(max-width:760px)');
 const pi=Math.PI,clamp=x=>Math.max(0,Math.min(x,1)),smooth=x=>clamp(x)**2*(3-2*clamp(x)),ease=x=>1-Math.pow(1-clamp(x),4),lerp=(a,b,t)=>a+(b-a)*t;
 let model,current=0,desired=0,spin=0,velocity=0,drag=null,turn=null,change=null;
+let initialScroll=0,followY=NaN;
 let width,height,size,small,mouseX=0,mouseY=0,mx=0,my=0,begin=0,prev=0,frameId=0,pending=true,detailY,detailX,detailSize,offset=0;
 function measure(){
  width=document.documentElement.clientWidth;size=product.offsetWidth;small=narrow.matches;
@@ -351,11 +353,16 @@ function requestDraw(){pending=true;if(begin&&!frameId)frameId=requestAnimationF
 function draw(now){
  frameId=0;
  const dt=Math.max(.001,Math.min(.046,(now-prev)/1000));prev=now;
- const scroll=Math.max(0,scrollY),r=scroll/height,still=reduced.matches;
+ const rawY=Math.max(0,scrollY),still=reduced.matches;
+ // Filter touch scroll samples only when the model is pinned. Avoid lag at anchors.
+ const follow=small&&isHome&&!still&&!play&&!playHead&&Math.abs(rawY-followY)<sceneH;
+ followY=follow?lerp(followY,rawY,1-Math.exp(-dt/.046)):rawY;
+ if(Math.abs(followY-rawY)<.15)followY=rawY;
+ const scroll=followY,r=scroll/height;
  
  const progress=smooth(scroll/Math.max(height,detailY-(small?detailSize*.545:height*.5)));
  const t=still?0:(now-begin)/1000;
- const enter=still||r>.05?1:ease((now-begin)/1230);
+ const enter=still||initialScroll>height*.05?1:ease((now-begin)/1230);
  const move=1-Math.exp(-dt*4.6);
  mx+=(mouseX-mx)*move;my+=(mouseY-my)*move;
  if(!drag&&Math.abs(velocity)>.0005){spin+=velocity*dt;velocity*=Math.exp(-dt*5.7)}
@@ -377,7 +384,7 @@ function draw(now){
  }
  const float=still?0:Math.sin(t*1.42)*.006;
  let x=lerp(width*(small?.5:.541),detailX,progress);
- let cy=lerp(height*(small?.50:.49),detailY,progress);
+ let cy=Math.min(scroll,height)+lerp(height*.5,detailY-height,progress);
  if(!small)cy=lerp(height*.49+Math.min(scroll,height),detailY,progress);
  const s=lerp(size,detailSize,progress);
  const roll=lerp(-.228,.115,progress)+.012*Math.sin(t*.91)-.05*mx-.33*(1-enter)-extra*.17*sign;
@@ -398,7 +405,7 @@ function draw(now){
  $('.fizz').style.transform='translate('+(-mx*20)+'px,'+(-my*22+float*900)+'px)';
  }
  const angle=spin+mx*.24+.044*Math.sin(t*.72)-(1-enter)*2.65+(still?0:2*pi*progress);
- if(!renderTrack(scroll,t,still))showJar({x,cy,scale,roll,pitch,open:opening,t,angle,i:current});
+ if(!renderTrack(scroll,t,still,dt))showJar({x,cy:cy-scroll,scale,roll,pitch,open:opening,t,angle,i:current});
  queueNext(still);
 }
 function queueNext(still){
@@ -415,11 +422,17 @@ function connect(){
  document.documentElement.addEventListener('pointerleave',()=>{mouseX=mouseY=0});
  grip.addEventListener('pointerdown',e=>{
    if(change||drag||e.button!==0)return;
-   grip.setPointerCapture(e.pointerId);turn=null;velocity=0;drag={id:e.pointerId,x:e.clientX,from:spin,lastX:e.clientX,time:e.timeStamp,moved:false}
+   grip.setPointerCapture(e.pointerId);turn=null;velocity=0;drag={id:e.pointerId,x:e.clientX,y:e.clientY,touch:e.pointerType!=='mouse',from:spin,lastX:e.clientX,time:e.timeStamp,moved:false}
  });
  grip.addEventListener('pointermove',e=>{
   if(!drag||drag.id!==e.pointerId)return;
   let dx=e.clientX-drag.x,coef=6.7/Math.min(size*.68,490);
+  if(drag.scrolling)return;
+  if(drag.touch&&!drag.moved){
+    const dy=Math.abs(e.clientY-drag.y);
+    if(Math.max(Math.abs(dx),dy)<9)return;
+    if(dy*1.25>=Math.abs(dx)){drag.scrolling=drag.moved=true;return}
+  }
   if(Math.abs(dx)>3)drag.moved=true;
   spin=drag.from+dx*coef;velocity=Math.max(-8,Math.min(8,(e.clientX-drag.lastX)*coef*1000/Math.max(10,e.timeStamp-drag.time)));
   drag.lastX=e.clientX;drag.time=e.timeStamp;requestDraw()
@@ -456,8 +469,8 @@ async function start(){
    model=makeJar($('#glass'),flavors);
  }catch(e){model=staticProduct()}
  $('#glass').addEventListener('webglcontextlost',()=>{model=staticProduct();model.select(current);requestDraw()},{once:true});
- if(isHome){initTrack();applyFlavor(0)}else{initInside();measure()}
- connect();begin=prev=performance.now();draw(begin);document.body.classList.add('ready');
+ if(isHome){initTrack();applyFlavor(0);warmGlass()}else{initInside();measure()}
+ connect();initialScroll=scrollY;begin=prev=performance.now();draw(begin);document.body.classList.add('ready');
  initUI()
 }
 
@@ -516,16 +529,20 @@ function showJar({x,cy,scale=1,roll=0,pitch=.02,open=0,t,angle=0,i=0,dark=1,fly=
  const bob=reduced.matches?0:Math.sin(t*1.42)*.006;
  shadow.style.opacity=dark;
  shadow.style.transform='translateY('+(-bob*size)+'px) scale('+(1-bob*6)+')';
- return model.draw({spin:angle,roll,pitch,open,t,fly,drain});
+ return model.draw({pixels:size,spin:angle,roll,pitch,open,t,fly,drain});
 }
-let play=0,playHead=0;
+let play=0,playHead=0,pausedAt=null;
 function autoplayScene(stop=false){
  const control=$('.replay');
  if(play||stop){
   cancelAnimationFrame(play);play=0;
-  control.classList.remove('playing');control.setAttribute('aria-label','Воспроизвести сцену');$('.playText').textContent='Повторить';return
+  pausedAt=playHead?(performance.now()-begin)/1000:null;
+  control.classList.remove('playing');
+  control.setAttribute('aria-label',playHead?'Продолжить':'Воспроизвести сцену');
+  $('.playText').textContent=playHead?'Продолжить':'Повторить';return
  }
- const from=phase>.24&&phase<3.12&&playHead&&Math.abs(playHead-phase)<.03?playHead:0;
+ const from=playHead&&Math.abs(playHead-phase)<.05?playHead:0;
+ pausedAt=null;
  const start=performance.now();
  control.classList.add('playing');control.setAttribute('aria-label','Пауза');$('.playText').textContent='Пауза';
  function frame(n){
@@ -543,15 +560,34 @@ function measureTrack(){
  track.style.height=pathEnd()*sceneH+'px';
 }
 function initTrack(){
- const stop=()=>{if(play)autoplayScene(true);playHead=0};
+ const stop=()=>{
+   playHead=0;
+   if(play||pausedAt!==null)autoplayScene(true)
+ };
  $('.replay').onclick=()=>autoplayScene();
  window.addEventListener('wheel',stop,{passive:true});
  window.addEventListener('touchstart',e=>{if(!e.target.closest('.replay'))stop()},{passive:true});
  document.addEventListener('pointerdown',e=>{if(!e.target.closest('.replay'))stop()});
  document.addEventListener('keydown',e=>{if(!e.target.closest('.replay'))stop()});
- if(location.hash==='#pour')requestAnimationFrame(()=>window.scrollTo({top:trackTop+sceneH*2,behavior:'instant'}));
+ function watch(){
+   const skip=reduced.matches||html.classList.contains('flat');
+   const q=skip&&!html.classList.contains('flat')?2:0;
+   window.scrollTo({top:trackTop+q*sceneH,behavior:'instant'});
+   if(!skip)autoplayScene()
+ }
+ $('.pourLink').onclick=e=>{
+   if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+   e.preventDefault();stop();
+   if(location.hash!=='#pour')history.pushState(null,'','#pour');
+   watch()
+ };
+ if(location.hash==='#pour')requestAnimationFrame(watch);
 
  function go(n){
+   if(!html.classList.contains('flat')&&n===2&&shotTime>2.45){
+     window.scrollTo({top:trackTop+sceneH*1.26,behavior:'instant'});
+     playHead=1.26;phase=1.26;autoplayScene();return
+   }
    window.scrollTo({top:n===-1?height:trackTop+n*sceneH,behavior:reduced.matches?'instant':'smooth'})
  }
  dots.forEach((b,j)=>b.onclick=()=>go(html.classList.contains("flat")&&j>=4?j-3:j));
@@ -572,10 +608,15 @@ const layouts=[
  [[49,71,20,-21],[88,33,23,29],[95,81,15,-18],[34,10,9,28]],
  [[14,22,18,-20],[86,69,18,40],[14,78,11,-40],[92,21,9,30]]
 ];
-function renderTrack(scroll,t,still){
+function renderTrack(scroll,t,still,dt){
  phase=(scroll-trackTop)/sceneH;
  const flat=html.classList.contains('flat');
- $('.replay').hidden=flat||phase<.42||phase>3.18;
+ const shot=advancePour(phase,dt,still||flat);
+ if(pausedAt!==null)t=pausedAt;
+ $('.replay').hidden=flat||(!play&&!playHead&&phase<.42)||phase>3.18;
+ // Keep the empty jar and the next sealed product separate in the cut.
+ const cut=flat?1:ramp(Math.abs(shot-3.43),.015,.233);
+ product.style.opacity=cut<1?cut:'';
  const q=phase<0||flat?phase:Math.max(0,phase-3);
  const ob=Math.min(pathEnd()-1,Math.max(0,Math.round(phase)))+(flat&&phase>=.5?3:0);
  if(phase<=-.99){resetPour();product.style.visibility='';return false}
@@ -630,19 +671,20 @@ function renderTrack(scroll,t,still){
     [.5-.225*Math.min(.355,sceneH*.60/width),.45,Math.min(width*.38,sceneH*.66),.047,.045]
  ];
  const rest=mixPose(frames[lo],frames[lo+1],step);
- const pourPose=thePour(phase,rest,t,still);
+ const pourPose=thePour(shot,rest,t,still);
  const [cx,yy,sz,lean,tilt]=pourPose.pose;
  const join=ramp(q,small?-.47:-.91,-.055);
- const x=lerp(detailX,cx*width,join)+mx*size*.012;
- const cy=lerp(detailY,trackTop+(Math.min(pathEnd()-1,Math.max(0,phase))+yy)*sceneH,join)+Math.sin(t*1.42)*sz*.006;
+ const free=1-ramp(shot,.76,1.28)*(1-ramp(shot,2.7,3.12));
+ const x=lerp(detailX,cx*width,join)+mx*size*.012*free;
+ const cy=lerp(detailY-scroll,(yy+Math.max(0,-phase))*sceneH,join)+Math.sin(t*1.42)*sz*.006*free;
  const scale=lerp(detailSize,sz,join)/size;
- const angle=spin+mx*.24+.044*Math.sin(t*.72)+(still?0:pi*2*(join+lo+step));
- const roll=lerp(.115,lean,join)-.05*mx+.012*Math.sin(t*.91);
- const pitch=lerp(.105,tilt,join)+.096*my+.021*Math.sin(t*.76);
+ const angle=spin+free*(mx*.24+.044*Math.sin(t*.72))+(still?0:pi*2*(join+lo+step));
+ const roll=lerp(.115,lean,join)+free*(-.05*mx+.012*Math.sin(t*.91));
+ const pitch=lerp(.105,tilt,join)+free*(.096*my+.021*Math.sin(t*.76));
  const mouth=showJar({x,cy,scale,angle,roll,pitch,open:pourPose.open,fly:pourPose.fly,drain:pourPose.drain,t,i:n===0?current:n===finaleIndex?0:n-1,dark:1-join*.87});
  if(pourPose.active&&!html.classList.contains("flat")){
    const lip=mouth||[.5-.365*Math.sin(roll)-.108*Math.cos(roll),.5-.365*Math.cos(roll)+.108*Math.sin(roll)];
-   pourFrame(phase,t,x+(lip[0]-.5)*scale*size,cy-scroll+(lip[1]-.5)*scale*size,pourPose)
+   pourFrame(shot,t,x+(lip[0]-.5)*scale*size,cy+(lip[1]-.5)*scale*size,pourPose)
  }
  return true
 }
@@ -658,32 +700,120 @@ function resetPour(){
  if(!drawingPour)return;liquidCanvas.style.display='none';drawingPour=false;
  popWords.forEach(el=>el.style.opacity=0)
 }
+// Sum circular segments of the inner wall below a horizontal free surface.
+function volumeAt(angle,level){
+ const sn=Math.sin(angle),cs=Math.cos(angle);
+ let v=0;
+ for(let i=0;i<80;i++){
+   const y=-1.83+3.874*(i+.5)/80;
+   const r=.919-.235*ramp(y,1.4,1.78);
+   const u=(level-y*cs)/(r*Math.max(sn,1e-6));
+   if(u>=1)v+=Math.PI*r*r;
+   else if(u>-1)v+=r*r*(Math.acos(-u)+u*Math.sqrt(1-u*u));
+ }
+ return v;
+}
+const rimY=a=>2.044*Math.cos(a)-.69*Math.sin(a);
+const pourAngle=1.79;
+function planeAt(angle,volume){
+ let lo=-2.4,hi=2.4;
+ for(let j=0;j<14;j++){
+   const m=(lo+hi)*.5;
+   if(volumeAt(angle,m)<volume)lo=m;else hi=m;
+ }
+ return (lo+hi)*.5;
+}
+// Precompute at load time. Tilt follows discharged volume, then the small
+// residue settles back into the base as the jar returns to vertical.
+function buildLevels(){
+ const full=volumeAt(0,1.69),residue=volumeAt(pourAngle,rimY(pourAngle));
+ const curve=[],settle=[];
+ for(let j=0;j<=96;j++){
+   const a=j*pourAngle/96;
+   const head=.127*ramp(a,.42,.78)*(1-ramp(a,1.55,pourAngle));
+   const h=rimY(a)+head;
+   const fraction=clamp((full-volumeAt(a,h))/(full-residue));
+   curve.push([a,fraction>0?h:planeAt(a,full),fraction]);
+   settle.push(planeAt(a,residue));
+ }
+ return {curve,settle}
+}
+const glassSize=()=>Math.min(sceneH*.436,width*(small?.80:.323));
+const glassX=()=>width*(small?.308:.542);
+const glassTop=()=>sceneH*(small?.862:.876)-glassSize();
+let levels,shotTime=0,lastPhase=0,rewindAt=null;
+// When the finger stops, finish the active pour without moving the document.
+// Explicit pause, scrubbing back, and reduced motion take priority.
+function advancePour(q,dt,manual){
+ const back=q<lastPhase-.0001;
+ if(manual||play||playHead||q<.82||q>=3||Math.abs(q-lastPhase)>1){
+   shotTime=q;rewindAt=null;
+ }else{
+   // A backward gesture scrubs from the pose that is actually on screen.
+   // Do not restart or reverse for a one-pixel bounce after a completed pour.
+   if(back&&!rewindAt&&shotTime>lastPhase+.001)rewindAt=[lastPhase,shotTime];
+   if(rewindAt){
+     const [start,pose]=rewindAt;
+     if(q>start+.012||q<=.82)rewindAt=null;
+     else shotTime=q+(pose-start)*clamp((q-.82)/Math.max(.001,start-.82));
+   }
+   if(!rewindAt)shotTime=q>=1.32&&!back?Math.min(3,Math.max(q,shotTime+dt*.435)):q;
+ }
+ lastPhase=q;
+ return shotTime
+}
+function warmGlass(){
+ if(html.classList.contains('flat'))return;
+ levels=buildLevels();
+ try{
+   pourRender=setupPour();
+   pourRender({sz:glassSize(),srcX:.17,srcY:-.32,t:0,q:1,fill:0})
+ }catch(e){html.classList.add('flat');measureTrack()}
+}
 function thePour(q,rest,t,still){
+ if(html.classList.contains('flat')||!levels)return {active:false,pose:rest,open:0,fly:0,drain:0};
  const compact=small;
  const p0=compact?[.50,.40,Math.min(width*1.14,sceneH*.73),.10,.055]:[.705,.495,Math.min(width*.60,sceneH*.98),.085,.06];
- const tip=ramp(q,1.04,1.54)*(1-ramp(q,2.46,2.97));
- const pourSize=compact?Math.min(width*.94,sceneH*.6):Math.min(width*.58,sceneH*.635);
- const angle=1.57+.42*ramp(q,1.53,2.43);
- const pour=[compact?.596:.743,compact?.226:.218,pourSize,angle,.165];
- const heightInGlass=ramp(q,1.535,2.52);
- const leave=ramp(q,2.45,3.04);
- const restAfter=compact?[.73,.30,Math.min(width*.88,sceneH*.58),-.19,.06]:[.77,.48,Math.min(width*.44,sceneH*.89),-.12,.06];
+ const tip=ramp(q,.97,1.34),leave=ramp(q,2.50,3.015);
+ const pourSize=compact?Math.min(width*.676,sceneH*.516):Math.min(width*.48,sceneH*.635);
+ const f=clamp((q-1.33)/1.17);
+ const target=smooth(f);
+ const {curve,settle}=levels;
+ let i=1;
+ while(i<96&&curve[i][2]<target)i++;
+ const u=(target-curve[i-1][2])/Math.max(1e-6,curve[i][2]-curve[i-1][2]);
+ // Ease into and out of the spill to keep the angular speed finite at the ends.
+ const tiltIndex=lerp(22,lerp(i-1,i,u),ramp(f,0,.18));
+ const pos=lerp(.10*96/pourAngle,lerp(tiltIndex,96,ramp(f,.81,1)),tip);
+ const k=Math.min(95,Math.floor(pos));
+ let [angle,level,heightInGlass]=mixPose(curve[k],curve[k+1],pos-k);
+ const sz=glassSize();
+ // Same perspective projection as the jar at full cap lift. Use the exact
+ // projected lip from the rendered mesh for the shader source each frame.
+ const reach=2.044*Math.sin(angle)+.69*Math.cos(angle);
+ const anchorX=glassX()+sz*.176;
+ const anchorY=glassTop()-sz*(.242+.078*ramp(angle,.6,1.56))-Math.max(0,sceneH*.436-sz)*.55;
+ const pour=[(anchorX+reach*.1716*pourSize)/width,(anchorY+rimY(angle)*.1716*pourSize)/sceneH,pourSize,angle,0];
+ const restAfter=compact?[.739,.338,Math.min(width*.81,sceneH*.56),-.19,.06]:[.79,.48,Math.min(width*.42,sceneH*.87),-.12,.06];
  const uncapped=ramp(q,.55,.98);
  const fly=ramp(q,1,1.34);
  const base=mixPose(rest,p0,ramp(q,.02,.78));
  const pose=mixPose(mixPose(base,pour,tip),restAfter,leave);
+ if(leave>0){
+   const r=Math.min(96,Math.abs(pose[3])*96/pourAngle),j=Math.min(95,Math.floor(r));
+   level=lerp(settle[j],settle[j+1],r-j);
+ }
  const end=ramp(q,3.03,3.87);
- if(html.classList.contains('flat'))return {active:false,pose:rest,open:0,fly:0,drain:0};
  const active=q>1.03&&q<3.53;
  if(!active)resetPour();
- const opened=uncapped*(1-ramp(q,3.21,3.67));
+ const opened=q<3.43?uncapped:0;
  if(q>.1&&q<3.5){
    popWords.forEach((el,j)=>{
      let alpha=j===0?ramp(q,.42,.8)*(1-ramp(q,1.17,1.58)):j===1?ramp(q,1.33,1.8)*(1-ramp(q,2.3,2.68)):ramp(q,2.45,2.87)*(1-ramp(q,3.10,3.43));
      el.style.opacity=alpha;el.style.transform='scale('+(.69+.31*alpha)+') rotate('+(-6*(1-alpha)-2.5+Math.sin(t*1.7)*1.3)+'deg)';
    });
  }else popWords.forEach(el=>el.style.opacity=0);
- return {active,pose:mixPose(pose,rest,end),open:opened,fly:fly*(1-ramp(q,3.1,3.59)),drain:(.26*tip+.64*heightInGlass)*(1-ramp(q,3.1,3.58)),heightInGlass,tip,leave}
+ return {active,pose:mixPose(pose,rest,end),open:opened,fly:q<3.43?fly:0,drain:q<3.43?(1.69-level)/3.27:0,heightInGlass,tip,leave}
 }
 let pourRender;
 const pourShader=`
@@ -725,6 +855,7 @@ void main(){
  // Coordinate space measured in glass heights, down is positive.
  vec2 p=vec2((uv0.x-.5)*span.x,(1.-uv0.y)*span.y-1.42);
  float x=p.x,y=p.y, a=abs(x);
+ if(a>.33||y>1.1||(y<0.&&(flow<=0.||y<source.y-.02||x<-.07||x>source.x+.066))){gl_FragColor=vec4(0.);return;}
  float h=.866-fill*.707;
  float ripple=.003*sin(x*74.-time*6.)+.002*sin(x*109.+time*4.)+.003*(fb(vec2(x*98.,time*3.))-.5);
  float curve=sqrt(max(0.,1.-sq(x/.22)));
@@ -786,17 +917,18 @@ void main(){
        col=mix(col,tone(vec3(.87,.41,.13))+.55*smoothstep(.001,.0035,ds),m);alpha=max(alpha,m);
     }
  }
- if(flow>0.&&y>=source.y-.012&&y<=top+.012){
+ if(flow>0.&&y>=source.y-.01&&y<=top+.012){
    float dy=y-source.y;
    float len=max(.018,h-source.y);
    // Ballistic trajectory. Gravity increases vertical speed and narrows the jet.
    float tv=sat(dy/len),v=(sqrt(.025+tv)-.158114)/.85435;
    float z=clamp(v,0.,1.);
    float run=time*2.94;
-   float axis=mix(source.x+.029,centre,z);
+   float axis=mix(source.x+.014,centre,z);
    float bend=fb(vec2(z*13.-run*2.,1.))-.5;
-   axis+=.010*bend*sin(z*3.14159);
-   float rad=(.043-.023*sqrt(z))*sqrt(flow)*(.91+.25*fb(vec2(z*16.-run*4.,1.8))+.09*sin(z*37.-run*7.));
+   axis+=.005*bend*sin(z*3.14159);
+   float rad=(.041-.020*sqrt(z))*sqrt(flow)*(.91+.25*fb(vec2(z*16.-run*4.,1.8))+.09*sin(z*37.-run*7.));
+   rad*=mix(.55,1.,smoothstep(-.01,.014,dy));
    float dist=(x-axis)/rad;
    if(abs(dist)<1.02&&z<=lead&&z>=tail){
      vec2 f=vec2(dist*1.35,z*7.-run*3.);
@@ -809,14 +941,14 @@ void main(){
      vec3 jet=liquid*.53+tone(vec3(.77,.24,.046))*(.29+1.47*transmission);
      jet+=vec3(1.,.96,.87)*glint*(.27+.79*n2)+vec3(.56,.38,.19)*bubbles(vec2(nx*3.,z*23.-run*7.),4.);
      jet+=pow(abs(dist),12.)*vec3(.61,.46,.26);
-     float op=(1.-smoothstep(.88,1.02,abs(dist)))*(1.-smoothstep(top-.009,top+.011,y));
+     float op=smoothstep(-.01,.004,dy)*(1.-smoothstep(.88,1.02,abs(dist)))*(1.-smoothstep(top-.009,top+.011,y));
      col=mix(col,jet,op);alpha=max(alpha,op);
    }
  }
- if(flow>0.&&y>source.y-.019&&y<h&&abs(x-source.x)<.22){
+ if(flow>0.&&tail==0.&&lead>=1.&&y>source.y-.019&&y<h&&abs(x-source.x)<.22){
     for(int j=0;j<7;j++){
       float r=hash(vec2(17.,float(j))),v=fract(float(j)*.173+time*(1.4+r));
-      float u=v*v;vec2 dp=p-vec2(source.x-.153*r*v,source.y+u*(h-source.y));
+      float u=v*v;vec2 dp=p-vec2(source.x-(.135+.063*r)*v,source.y+u*(h-source.y));
       float d=length(dp*vec2(1.,.56));
       float m=flow*(1.-smoothstep(.007*r,.007*r+.003,d))*smoothstep(.0,.28,v);
       col=mix(col,tone(vec3(1.,.39,.14))+.5*smoothstep(.002,.006,d),m);alpha=max(alpha,m);
@@ -860,30 +992,24 @@ function setupPour(){
  scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),mat));
  let prevSize=0;
  return function({sz,srcX,srcY,t,q,fill}){
-   const s=Math.ceil(Math.min(910,sz*Math.min(2.25,Math.max(1.67,devicePixelRatio))));
+   const s=Math.ceil(Math.min(small?620:910,sz*Math.min(small?1.55:2.0,Math.max(1.5,devicePixelRatio))));
    if(s!==prevSize){renderer.setSize(Math.ceil(s*1.52),Math.ceil(s*2.55),false);prevSize=s}
    uniforms.span.value.set(1.52,2.55);uniforms.source.value.set(srcX,srcY);
    uniforms.fill.value=fill;uniforms.time.value=t;uniforms.kind.value=current;
-   uniforms.flow.value=ramp(q,1.496,1.64)*(1-ramp(q,2.43,2.54));
-   uniforms.lead.value=ramp(q,1.49,1.566);uniforms.tail.value=ramp(q,2.37,2.60);
+   uniforms.flow.value=ramp(q,1.33,1.55)*(1-ramp(q,2.34,2.50));
+   uniforms.lead.value=ramp(q,1.33,1.42);uniforms.tail.value=ramp(q,2.415,2.50);
    renderer.render(scene,camera)
  }
 }
 function pourFrame(q,t,mouthX,mouthY,params){
  const cv=liquidCanvas;
- const {heightInGlass:fill,tip,leave}=params;
- const sz=Math.min(sceneH*.436,width*(small?.80:.323));
- const ground=sceneH*(small?.862:.876);
- const base=width*(small?.384-.068*leave:.532-.036*leave);
- const dx=lerp(base,Math.max(base,mouthX-sz*.307),tip);
- const out=ramp(q,3.015,3.48),intro=ramp(q,1.045,1.49);
- const y0=ground-sz+sceneH*(1-intro+out)*.54;
+ const sz=glassSize(),dx=glassX();
+ const out=ramp(q,3.015,3.48),intro=ramp(q,1.045,1.322);
+ const y0=glassTop()+sceneH*(1-intro+out)*.54;
+ const fill=params.heightInGlass*ramp(q,1.42,1.515);
  if(!drawingPour){cv.style.display='block';drawingPour=true}
  cv.style.width=sz*1.52+'px';cv.style.height=sz*2.55+'px';
  cv.style.transform='translate3d('+(dx-.76*sz)+'px,'+(y0-1.42*sz)+'px,0)';cv.style.opacity=intro*(1-out);
- if(!pourRender){
-   try{pourRender=setupPour()}catch(e){pourRender=()=>{cv.style.display='none'}}
- }
  pourRender({sz,srcX:(mouthX-dx)/sz,srcY:(mouthY-y0)/sz,t,q,fill})
 }
 

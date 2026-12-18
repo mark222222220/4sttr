@@ -224,7 +224,11 @@ footer span{letter-spacing:0}
 #chooseList a:after{display:none}
 #chooseList svg,.flavorList svg{margin-left:auto;width:18px}
 #journey{position:relative;height:calc(11 * var(--height));background:#0d1924}
-.cinema{position:sticky;top:0;height:var(--height);min-height:520px;overflow:hidden;isolation:isolate}
+/* The browser pins the glass and the jar on the same scroll timeline. */
+.productRail{position:absolute;inset:0;pointer-events:none;z-index:4}
+.jarStage,.cinema{position:sticky;top:0;height:var(--height);min-height:520px;overflow:hidden;isolation:isolate}
+.jarStage{overflow:visible}
+.slide{visibility:hidden}
 .sky,.slide,.fog,.insideBack{position:absolute;inset:0;pointer-events:none}
 .sky{will-change:opacity;opacity:0}
 .sky:first-child{opacity:1;background:radial-gradient(ellipse at 68% 47%,#7695a7,#25455a 35%,#0d2032 66%,#06131e)}
@@ -262,7 +266,7 @@ footer{background:linear-gradient(115deg,#c50c25,#9e0821);gap:24px;padding-top:4
 .footNav{display:flex;align-items:center;justify-content:center;gap:1em min(2.5vw,36px);flex-wrap:wrap}
 .footNav a:hover{text-decoration:underline;text-underline-offset:.45em}
 @media(max-width:760px){
- .cinema{min-height:550px}
+ .jarStage,.cinema{min-height:550px}
  .slide .sceneCopy,.opposite .sceneCopy{left:4%;right:4%;top:66%;text-align:center;display:flex;flex-direction:column;align-items:center}
  .sceneCopy h2,.frosty h2{font-size:min(21vw,10.5svh);line-height:1}
  .sceneCopy p{font-size:16px;margin:12px 0 16px}
@@ -380,7 +384,7 @@ html:not([data-page="index"]) #grip{cursor:grab}
 .note[aria-pressed=true] img[data-photo="13"]{transform:rotate(0) scale(.93)}
 .flat .objectPart button{display:none}
 [data-page="match"] .primary{background:var(--paper);color:var(--accent);margin:0}
-#pour{position:absolute;top:25%;height:1px;width:1px;pointer-events:none}
+#pour{position:absolute;top:0;height:1px;width:1px;pointer-events:none}
 .pourLink{display:inline-flex;gap:.55em;align-items:center;font-size:.95em;margin-top:1.75em;color:var(--accent)}
 .pourLink .icon{transition:translate .3s var(--ease)}
 .pourLink:hover .icon{translate:0 4px}
@@ -392,7 +396,7 @@ html:not([data-page="index"]) #grip{cursor:grab}
 .replay:hover .playIcon{background:var(--paper);color:#152b3e}
 .flat [data-jump="1"],.flat [data-jump="2"],.flat [data-jump="3"],.flat .pourLink{display:none}
 .flat #pour{top:0}
-@media(max-width:760px){.replay{left:auto;top:7%;right:6%}.playIcon{width:40px}.playText{font-size:13px}.tasteActions{gap:16px}.pourLink{margin-top:22px}}
+@media(max-width:760px){.replay{left:6%;top:7%;right:auto}.playIcon{width:40px}.playText{font-size:13px}.tasteActions{gap:16px}.pourLink{margin-top:22px}}
 @media(prefers-reduced-motion:reduce){.replay{display:none}}
 :root[data-flavor="3"]{--deep:#270840;--mid:#6523a3;--hot:#b365e9;--accent:#5d197e;--ink:#300f49}
 :root[data-flavor="4"]{--deep:#843200;--mid:#d18b02;--hot:#ffd537;--accent:#853500;--ink:#5c2303}
