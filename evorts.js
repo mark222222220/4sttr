@@ -154,11 +154,16 @@ void main(){
   vEye=-mv.xyz;
   gl_Position=projectionMatrix*mv;
 }`;
+// Shared by the jar, the moving jet and the highball.
+const sodaShading=`
+uniform vec3 liquid;
+vec3 sodaBase(float intensity){return vec3(.055,.009,.007)+liquid*intensity;}
+`;
 const frag=`
 varying vec2 vUv; varying vec3 vN,vEye,vPos;
 uniform sampler2D decal, water;
 uniform float cap, variety, time, drain;
-uniform vec3 liquid;
+${sodaShading}
 float sat(float v){return clamp(v,0.,1.);}
 float sq(float x){return x*x;}
 float noise(vec2 p){
@@ -219,7 +224,7 @@ void main(){
    trans*=.67+.27*abs(N.x)+.3*abs(N.y);
    trans+=.24*bell(y,-1.74,.14)+.14*bell(y,1.48,.13);
    trans*=.35+.65*smoothstep(.09,.28,nv);
-   col=vec3(.055,.009,.007)+liquid*trans;
+   col=sodaBase(trans);
    col+=liquid*(.44*bell(nv,.26,.07)+.14*bell(nv,.45,.08));
    col*=1.-.64*bell(y,-1.11,.054)-.62*bell(y,1.088,.055);
    // Heavy glass foot, meniscus and rolled rim
@@ -236,7 +241,7 @@ void main(){
    
    float dy=-vEye.y+sin(11.*u+time*3.)*.017+sin(12.*u-time*4.)*.011;
    float empty=smoothstep(level-.02,level+.025,dy)*smoothstep(0.,.08,drain);
-   vec3 clearGlass=vec3(.075,.16,.205)+vec3(.22,.31,.38)*nv*.77+liquid*(.085+.1*abs(N.y));
+   vec3 clearGlass=vec3(.135,.044,.033)+vec3(.481,.33,.262)*nv*.54+liquid*(.061+.036*abs(N.y));
    col=mix(col,clearGlass*(.7+edgeFlare*.48),empty*.91);
    col+=liquid*.42*bell(dy,level,.026)*smoothstep(.0,.08,drain);
    vec3 paint=texture2D(decal,lUV).rgb;
@@ -561,10 +566,11 @@ function initTrack(){
    if(play||pausedAt!==null)autoplayScene(true)
  };
  $('.replay').onclick=()=>autoplayScene();
+ glassHandle.addEventListener('pointercancel',stop);
  window.addEventListener('wheel',stop,{passive:true});
- window.addEventListener('touchstart',e=>{if(!e.target.closest('.replay'))stop()},{passive:true});
- document.addEventListener('pointerdown',e=>{if(!e.target.closest('.replay'))stop()});
- document.addEventListener('keydown',e=>{if(!e.target.closest('.replay'))stop()});
+ window.addEventListener('touchstart',e=>{if(!e.target.closest('.replay,#turnGlass'))stop()},{passive:true});
+ document.addEventListener('pointerdown',e=>{if(!e.target.closest('.replay,#turnGlass'))stop()});
+ document.addEventListener('keydown',e=>{if(!e.target.closest('.replay,#turnGlass'))stop()});
  function watch(){
    const skip=reduced.matches||html.classList.contains('flat');
    const q=html.classList.contains('flat')?0:2;
@@ -587,7 +593,7 @@ function initTrack(){
  dots.forEach((b,j)=>b.onclick=()=>go(html.classList.contains("flat")&&j>=4?j-3:j));
  $$('[data-step]').forEach(b=>b.onclick=()=>go(Math.min(pathEnd()-1,Math.max(0,Math.round(phase)))+Number(b.dataset.step)));
  document.addEventListener('keydown',e=>{
-   if(modal.open||e.altKey||e.ctrlKey||e.metaKey||e.target===grip||phase<-.3||phase>pathEnd()-.6)return;
+   if(modal.open||e.altKey||e.ctrlKey||e.metaKey||e.target===grip||e.target===glassHandle||phase<-.3||phase>pathEnd()-.6)return;
    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();go(Math.round(phase)+(e.key==='ArrowLeft'?-1:1))}
  })
 }
@@ -689,10 +695,10 @@ function hydrate(){
  $$('[data-bottle]').forEach(img=>img.src=bottles[+img.dataset.bottle]);
 }
 
-const liquidCanvas=$('#pouring'),popWords=$$('.soundWords div');
+const glassHandle=$('#turnGlass'),liquidCanvas=$('#pouring'),popWords=$$('.soundWords div');
 let drawingPour=false;
 function resetPour(){
- if(!drawingPour)return;liquidCanvas.style.display='none';drawingPour=false;
+ if(!drawingPour)return;liquidCanvas.style.display='none';glassHandle.hidden=true;drawingPour=false;
  popWords.forEach(el=>el.style.opacity=0)
 }
 // Sum circular segments of the inner wall below a horizontal free surface.
@@ -818,23 +824,94 @@ function pourFrame(q,t,mouthX,mouthY,params){
  const y0=glassTop()+sceneH*(1-intro+out)*.54;
  const fill=clamp(params.heightInGlass);
  if(!drawingPour){cv.style.display='block';drawingPour=true}
- cv.style.width=sz*.86+'px';cv.style.height=sz*2.18+'px';
- cv.style.transform='translate3d('+(dx-.43*sz)+'px,'+(y0-1.09*sz)+'px,0)';cv.style.opacity=intro*(1-out);
+ glassHandle.hidden=intro<.94||out>.08;
+ glassHandle.style.width=sz*.58+'px';glassHandle.style.height=sz*1.04+'px';
+ glassHandle.style.transform='translate3d('+(dx-.29*sz)+'px,'+(y0-.05*sz)+'px,0)';
+ cv.style.width=sz*.86+'px';cv.style.height=sz*2.64+'px';
+ cv.style.transform='translate3d('+(dx-.43*sz)+'px,'+(y0-1.55*sz)+'px,0)';cv.style.opacity=intro*(1-out);
  pourRender({sz,srcX:(mouthX-dx)/sz,srcY:(mouthY-y0)/sz,t,q,fill})
+}
+
+// The glass gets a separate hit area. Leave vertical touch gestures to the page.
+function glassControl(){
+ const handle=$('#turnGlass');
+ let drag=null,angle=0,target=0,inertia=0,tilt=0,look=0,hover=0,liquidAngle=0,prior=0,suppressClick=false;
+ let tapKick=0;
+ function nudge(dir){
+   target+=dir*.58;inertia=0;tapKick=dir*1.6;requestDraw()
+ }
+ handle.addEventListener('pointerdown',e=>{
+   if(drag||e.button!==0||!e.isPrimary)return;
+   suppressClick=false;
+   drag={id:e.pointerId,x:e.clientX,y:e.clientY,last:e.clientX,stamp:e.timeStamp,from:target,state:'pending',speed:0};
+   handle.setPointerCapture(e.pointerId);inertia=0
+ });
+ handle.addEventListener('pointermove',e=>{
+   if(!drag){
+     if(e.pointerType==='mouse'){
+       const r=handle.getBoundingClientRect();
+       hover=((e.clientX-r.left)/r.width-.5)*.24;
+       look=(.5-(e.clientY-r.top)/r.height)*.152
+     }
+     return
+   }
+   if(drag.id!==e.pointerId||drag.state==='scroll')return;
+   const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+   if(drag.state==='pending'){
+     if(Math.max(Math.abs(dx),Math.abs(dy))<(e.pointerType==='mouse'?3:9))return;
+     suppressClick=true;
+     if(e.pointerType!=='mouse'&&Math.abs(dx)<Math.abs(dy)*1.28){drag.state='scroll';return}
+     drag.state='turn';hover=0
+   }
+   const factor=5.1/glassSize();
+   target=drag.from+dx*factor;
+   look=Math.max(-.10,Math.min(.167,-dy*1.24/glassSize()+Math.abs(dx)*.0011));
+   drag.speed=lerp(drag.speed,Math.min(4,Math.max(-4,(e.clientX-drag.last)*factor*1000/Math.max(8,e.timeStamp-drag.stamp))),.44);
+   drag.last=e.clientX;drag.stamp=e.timeStamp;requestDraw()
+ });
+ function end(e){
+   if(!drag||e.pointerId!==drag.id)return;
+   if(e.type==='pointerup'&&drag.state==='turn'&&e.timeStamp-drag.stamp<85&&!reduced.matches)inertia=drag.speed;
+   drag=null;look=hover=0;requestDraw()
+ }
+ for(const evt of ['pointerup','pointercancel','lostpointercapture'])handle.addEventListener(evt,end);
+ handle.addEventListener('pointerleave',()=>{if(!drag)hover=look=0});
+ handle.addEventListener('click',e=>{
+   if(!suppressClick||e.detail===0)nudge(target>0?-1:1);
+   suppressClick=false
+ });
+ handle.addEventListener('keydown',e=>{
+   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+     e.preventDefault();e.stopPropagation();nudge(e.key==='ArrowLeft'?-1:1)
+   }
+ });
+ return (q,active)=>{
+   const now=performance.now(),dt=Math.max(.001,Math.min(.045,(now-prior)/1000));prior=now;
+   if(q<1.13||q>3.43){target=angle=liquidAngle=tilt=look=hover=inertia=tapKick=0}
+   const reducedMotion=reduced.matches,old=angle;
+   if(!drag&&Math.abs(inertia)>.001){target+=inertia*dt;inertia*=Math.exp(-dt*6.6)}
+   const idle=reducedMotion||drag||!active?0:.075*Math.sin(now*.00124);
+   angle=lerp(angle,target+hover+idle,reducedMotion?1:1-Math.exp(-dt*(drag?36:12)));
+   liquidAngle=lerp(liquidAngle,angle,reducedMotion?1:1-Math.exp(-dt*6.5));
+   tilt=lerp(tilt,look,reducedMotion?1:1-Math.exp(-dt*9));
+   const kick=tapKick+Math.max(-.48,Math.min(.48,(angle-old)*2.1));tapKick=0;
+   return {angle,liquidAngle,tilt,kick,dt}
+ }
 }
 
 // Crystal highball. Coordinates are in glass heights, +Y up. The jar and
 // highball cameras share an exact, projected point at the lower rim.
 function setupPour(){
- const T=THREE,V=T.Vector3, scene=new T.Scene(),view=new T.OrthographicCamera(-.43,.43,1.59,-.59,.1,9);
- const renderer=new T.WebGLRenderer({canvas:liquidCanvas,alpha:true,antialias:true,powerPreference:'low-power'});
- const sin=.156,cos=Math.sqrt(1-sin*sin);
- view.position.set(0,.5+sin*4,cos*4);view.lookAt(0,.5,0);
+ const T=THREE,V=T.Vector3, scene=new T.Scene(),distance=4.1;
+ const view=new T.PerspectiveCamera(2*Math.atan(1.32/distance)*180/Math.PI,.86/2.64,.08,9);
+ view.projectionMatrix.elements[9]=1.46/2.64;
+ view.projectionMatrixInverse.copy(view.projectionMatrix).invert();
+ const renderer=new T.WebGLRenderer({canvas:liquidCanvas,alpha:true,antialias:false,powerPreference:'low-power'});
  const bake={"size":[0.21,0.186,0.203,0.181],"fps":40,"track":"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"};
  const bytes=Uint8Array.from(atob(bake.track),s=>s.charCodeAt(0));
  const track=new Int16Array(bytes.buffer),stride=1+7*bake.size.length;
  const norm=1/32767;
- const textures=[13,6,7].map(i=>{
+ const textures=[13,6,7,5].map(i=>{
    const im=library[i],map=new T.Texture(im);
    map.flipY=false;
    if(im.naturalWidth)map.needsUpdate=true;
@@ -842,30 +919,23 @@ function setupPour(){
    return map
  });
  const glassDrops=beads(.625);
- // A tap on the full glass excites its first damped slosh mode.
- let impulse=0,velocity=0,prior=0;
- window.addEventListener('pointerdown',event=>{
-   if(!drawingPour||reduced.matches||modal.open||shotTime<2.53||shotTime>3.07||pausedAt!==null)return;
-   const dx=(event.clientX-glassX())/glassSize(),dy=(event.clientY-glassTop())/glassSize();
-   if(Math.abs(dx)<.25&&dy>0&&dy<1)velocity=dx>0?-1.68:1.68
- },{passive:true});
+ const control=glassControl();
+ let impulse=0,velocity=0;
  const U={
-   slope:{value:0},
+   slope:{value:0},swirl:{value:0},
    clock:{value:0},h:{value:.083},head:{value:0},flow:{value:0},hit:{value:0},swash:{value:0},
-   tint:{value:new V()},honey:{value:new V()},foam:{value:new V()},light:{value:new V()},
+   liquid:{value:new V()},limeAge:{value:-1},limeCenter:{value:new T.Vector2()},
    drink:{value:textures[0]},frost:{value:textures[1]},condensation:{value:glassDrops}
  };
- const palette=[
-   [[.112,.009,.006],[.82,.176,.017],[1.,.783,.506],[1.,.401,.09]],
-   [[.66,.135,.008],[1.,.738,.091],[1.,.91,.64],[1.,.67,.073]],
-   [[.126,.27,.041],[.766,.935,.184],[.967,1.,.767],[.85,1.,.25]],
-   [[.135,.011,.154],[.802,.14,.551],[1.,.778,.904],[1.,.217,.551]],
-   [[.62,.243,.008],[1.,.889,.139],[1.,.96,.72],[1.,.799,.1]],
-   [[.503,.045,.092],[1.,.512,.422],[1.,.87,.776],[1.,.578,.438]]
- ];
  const common=`
- uniform float clock,h,head,flow,hit,swash,slope;
- uniform vec3 tint,honey,foam,light;
+ uniform float clock,h,head,flow,hit,swash,slope,swirl;
+ ${sodaShading}
+ uniform float limeAge;
+ uniform vec2 limeCenter;
+ #define tint sodaBase(.103)
+ #define honey sodaBase(.689)
+ #define light sodaBase(.962)
+ #define foam mix(vec3(1.,.955,.889),min(sodaBase(.91),vec3(1.)),.225)
  uniform sampler2D drink,frost,condensation;
  varying vec3 w,n,p;
  varying vec2 st;
@@ -885,14 +955,17 @@ function setupPour(){
     float box=strip(a,-1.37,.096,.042)*.68+strip(a,-1.66,.015,.027)*.8+strip(a,1.61,.042,.063)*.83;
     float k=box*f+bell(a,-2.59,.17)*.86+bell(a,2.52,.086)*1.23+bell(a,1.26,.245)*.24;
     k+=bell(b,.84,.12)*.67+bell(b,-.76,.087)*.39+bell(a,-.94,.41)*bell(b,.41,.33)*.27;
-    return vec3(.766,.895,1.)*k+vec3(.998,.918,.82)*(bell(a,1.85,.088)*.53+bell(b,.41,.018)*.32);
+    return vec3(1.,.946,.826)*k+vec3(.998,.918,.82)*(bell(a,1.85,.088)*.53+bell(b,.41,.018)*.32);
  }
  float film(vec2 a){return hash(floor(a*vec2(2221.,1849.)))-.5;}
  // Propagating gravity waves and a capillary rise at the wall.
  float wave(vec2 x){
     float d=length(x-vec2(hit,.017)), r=length(x);
     float crest=.016*sin(61.*d-15.*clock)*exp(-5.*d)+.007*cos(32.*x.x-10.*clock+sin(28.*x.y));
-    return slope*x.x+swash*crest+flow*(.025*bell(d,.061,.027)-.019*bell(d,0.,.031))+.009*smoothstep(.192+.04*h,.215+.04*h,r);
+    float rad=length(x-limeCenter);
+    float splash=.0;
+    if(limeAge>=0.)splash=exp(-6.*limeAge)*smoothstep(.0,.042,limeAge)*(.064*bell(rad,.082+.41*limeAge,.047)-.028*cos(48.*rad-25.*limeAge));
+    return splash+slope*x.x+swash*crest+flow*(.025*bell(d,.061,.027)-.019*bell(d,0.,.031))+.009*smoothstep(.192+.04*h,.215+.04*h,r);
  }
  float froth(vec2 pos){
    float k=fb(pos*32.+vec2(clock*.47,clock*.63));
@@ -910,7 +983,7 @@ function setupPour(){
  const fragment=body=>common+`
  void main(){
    vec3 N=normalize(n);
-   vec3 eye=vec3(0.,.156,.98776),R=reflect(-eye,N);
+   vec3 eye=normalize(cameraPosition-w),R=reflect(-eye,N);
    float nv=abs(dot(N,eye)),edge=pow(1.-sat(nv),3.);
    float grain=film(w.xy);
    ${body}
@@ -925,61 +998,110 @@ function setupPour(){
  // Closed spun wall with fire-polished rim, a thick inset heel and 32 flutes.
  const profile=[[.012,.0001],[.012,.154],[.009,.182],[.004,.185],[.002,.189],[.002,.202],
  [.005,.209],[.009,.215],[.015,.219],[.024,.221],[.036,.221],[.061,.222],[.069,.222],
- [.074,.221],[.077,.222],[.081,.223],[.086,.223,.001],[.114,.225,.005],[.18,.228,.0055],
- [.27,.232,.005],[.35,.234,.0035],[.396,.236,.001],[.422,.237],[.664,.247],[.941,.258],
+ [.074,.221],[.077,.222],[.081,.223],[.086,.223,.001],[.114,.225,.005],[.18,.228,.009],
+ [.27,.232,.008],[.35,.234,.006],[.396,.236,.001],[.422,.237],[.664,.247],[.941,.258],
  [.984,.26],[.992,.2606],[.996,.26],[.998,.258],[1,.255],[1,.252],[.998,.249],[.995,.2478],
  [.991,.2475],[.985,.248],[.959,.251],[.92,.251],[.64,.24],[.41,.231],[.202,.222],
  [.133,.219],[.113,.217],[.103,.215],[.095,.211],[.089,.203],[.085,.194],[.083,.18],[.083,.0001]];
- const wall=lathe(profile,288,32);
- const glassMat=`
-    float y=w.y,u=atan(w.x,w.z)/6.283185+.5;
-    float lit=smoothstep(.05,.24,nv);
-    vec4 D=texture2D(condensation,vec2(u*1.32,y*.998));
-    vec2 tilt=D.xy*2.-1.;
-    float drop=D.a*smoothstep(.017,.31,D.b)*.88*smoothstep(.065,.12,y)*(1.-smoothstep(.96,.992,y));
-    float foot=1.-smoothstep(.078,.092,y);
-    float fillBase=smoothstep(.084,.137,h);
-    if(y>.078&&y<.088&&length(w.xz)<.202&&fillBase>.06)discard;
-    float lip=smoothstep(.985,.996,y);
-    float rib=sin(201.06*u);
-    float distortion=.012*sin(16.*y+u*6.)+.009*sin(72.*u+y*4.)+.004*grain;
-    vec3 r=reflect(-eye,normalize(N+vec3(distortion+tilt.x*drop*.46,tilt.y*drop*.42,0.)));
+ const wall=lathe(profile,320,32);
+ // The back wall and contents render once. The front crystal bends that
+ // image in screen space, including the live jet, ice and foam.
+ const inside=new T.WebGLRenderTarget(1,1,{depthBuffer:true,stencilBuffer:false});
+ if(renderer.capabilities.isWebGL2)inside.samples=2;
+ const frontScene=new T.Scene();
+ const pass=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
+   uniforms:{behind:{value:inside.texture}},
+   vertexShader:'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',
+   fragmentShader:'varying vec2 v;uniform sampler2D behind;void main(){gl_FragColor=texture2D(behind,v);}',
+   depthTest:false,depthWrite:false,blending:T.NoBlending
+ }));
+ pass.frustumCulled=false;frontScene.add(pass);
+ const backing=part('Highball · inner and back wall',wall,1,`
+    float u=st.x, y=p.y;
+    vec3 env=studio(R);
+    float band=bell(y,.993,.006)+.6*bell(y,.082,.008);
+    float v=dot(env,vec3(.33));
+    float dark=bell(u,.05,.055)+bell(u,.92,.059);
+    vec3 c=vec3(.115,.032,.014)+vec3(1.,.85,.63)*(band*.73+.26*(1.-nv))+.63*env;
+    c+=light*.09*(.7+sin(u*59.));
+    gl_FragColor=vec4(c,clamp(.11+.29*v+.19*dark+band*.49+.11*edge,.0,.85));
+ `,{side:T.BackSide});
+ const logo=surface(1024,552);
+ wordmark(logo,508,271,935,'#fff4d7');
+ const enamel=new T.CanvasTexture(logo.canvas);enamel.anisotropy=2;
+ const optical={behind:{value:inside.texture},resolution:{value:new T.Vector2()},enamel:{value:enamel}};
+ const shell=part('Highball · optical wall',lathe(profile.slice(0,35),320,32),13,`
+    float y=p.y,u=st.x;
+    float foot=1.-smoothstep(.076,.095,y);
+    float lip=smoothstep(.982,.996,y);
+    float cuts=smoothstep(.079,.126,y)*(1.-smoothstep(.34,.448,y));
+    float rib=cos(201.06193*u);
+    float wet=smoothstep(.097,.13,y)*(1.-smoothstep(.96,.992,y));
+    vec4 D=texture2D(condensation,vec2(u*2.,y*.998));
+    float drop=D.a*smoothstep(.009,.26,D.b)*wet;
+    vec2 bead=D.rg*2.-1.;
+    vec3 radial=normalize(vec3(w.x,0.,w.z));
+    float grazing=1.-sat(dot(radial,eye));
+    float bend=.009*sin(17.*y+u*7.)+.006*sin(70.*u+y*4.)+.002*grain;
+    vec3 surf=normalize(N+vec3(bend+bead.x*drop*.37,bead.y*drop*.41,0.));
+    vec3 r=reflect(-eye,surf);
     vec3 env=studio(r);
-    if(abs(N.y)>.96&&foot>.0)env=vec3(.07,.135,.20)+.21*bell(w.x,-.14,.02);
-    float border=bell(y,.011,.0034)+.91*bell(y,.074,.004)+.85*bell(y,.085,.004)+bell(y,.995,.002);
-    float spec=dot(env,vec3(.32,.41,.27));
-    float cut=clamp(.31*foot+.72*lip+.66*edge+.2*border,0.,1.);
-    vec3 iceBlue=vec3(.45,.677,.823);
-    vec3 col=vec3(.06,.131,.182)+iceBlue*(.15+.37*nv+.18*grain);
-    float caustic=bell(y,.039,.013)*(.55+.41*sin((u-.5)*61.+.84))+.14*abs(rib)*foot*smoothstep(.17,.211,length(w.xz));
-    vec3 wallLight=vec3(.99,.96,.91)*border*(.25+.26*cos(u*74.))+caustic*vec3(.36,.52,.71);
-    col*=.61-.34*edge;
-    col+=wallLight+env*(.81+.29*edge)+vec3(.41,.64,.83)*edge*.6;
-    col+=drop*(.39*bell(tilt.y,-.52,.25)+.54*bell(tilt.y,.76,.2)+.72*bell(length(tilt-vec2(-.29,.55)),0.,.25));
-    float a=.035+cut+.56*spec+.15*caustic+.46*drop+.066*bell(w.x,-.135,.046);
-    if(!gl_FrontFacing){a*=.63;drop=0.;}
-    if(y<.087){
-       float grad=smoothstep(.002,.084,y);
-       float stripe=bell(y,.009,.004)+bell(y,.072,.005);
-       col=mix(col,vec3(.028,.078,.14)+env*.83+stripe*.71+.32*bell(w.x,-.094,.117),.73);
-       col+=light*.38*grad*fillBase*(.29+.88*abs(rib));
-       a+=.19;
+    float a=atan(r.x,r.z);
+    float spec=dot(env,vec3(.31,.47,.22));
+    float flank=abs(radial.x);
+    float z=dot(N,radial);
+    vec2 coord=gl_FragCoord.xy/resolution;
+    
+    float dx=-.046*radial.x*(.12+grazing)+.035*(surf.x-radial.x)+bend*.18;
+    dx+=.009*bead.x*drop;
+    float dy=(.004+.009*grazing)*surf.y+.002*bead.y*drop;
+    vec4 body=texture2D(behind,coord+vec2(dx,dy));
+    vec3 bounce=mix(vec3(.245,.068,.033),light,.31+.18*radial.x);
+    float wall=bell(flank,.951,.028)+.41*bell(flank,.885,.019);
+    float stripe=bell(flank,.79,.025)+bell(flank,.62,.11)*.25;
+    float flags=.35*bell(flank,.847,.046)+.26*bell(flank,.60,.084)+.12*bell(flank,.23,.19);
+    float beam=bell(a,-1.37,.062)*.44+bell(a,1.60,.027)*.57;
+    vec3 white=vec3(1.,.967,.87);
+    vec3 base=mix(vec3(.068,.017,.012),bounce,.36+.25*nv);
+    float f=.052+.81*pow(grazing,2.45)+.22*flags+.18*cuts;
+    float sparkle=bell(length(bead-vec2(-.31,.46)),.0,.252);
+    float rings=bell(y,.995,.0022)+.71*bell(y,.985,.0018)+bell(y,.079,.0026)+.71*bell(y,.012,.0035);
+    float cutshine=cuts*(.54*pow(sat(rib),7.)+.51*pow(sat(-rib),10.))*(.31+.57*flank);
+    if(foot>.0){
+      float band=bell(y,.038,.017);
+      float caustic=band*(.29+.71*pow(sin(u*44.+.36),2.));
+      base=mix(base,vec3(.063,.031,.024)+bounce*(.59*caustic+.16)+white*(.25*band+.29*caustic+.31*bell(y,.021,.003)+.32*bell(y,.069,.003)),foot);
+      f+=foot*.73;
+      env*=.65;
     }
-    col+=vec3(.36,.43,.51)*(bell(y,.997,.0019)+.63*bell(y,.989,.0016));
-    if(y>.091&&y<h+head&&w.z>0.){
-       col+=light*.24*(1.-nv);a*=.78;
+    f=clamp(f+.31*wall+.34*lip+.37*drop+.26*rings,.0,.982);
+    vec3 highlights=env*(.37+.25*lip+.22*flank)+white*(.45*beam+.43*wall+.072*stripe+.31*cutshine);
+    highlights+=white*rings*(.29+.34*pow(cos(u*36.+1.),2.)+.15*spec);
+    highlights+=white*drop*(.76*sparkle+.45*bell(bead.y,-.62,.19)+.18*bell(bead.y,.74,.24));
+    highlights+=white*.042*grain;
+    float total=sat(f+.64*spec+.34*wall+.43*cutshine+.37*rings);
+    vec3 c=body.rgb*(1.-total)+base*total+highlights;
+    float alpha=body.a*(1.-total)+total;
+    // Screen-printed cream enamel follows the actual cylindrical UVs.
+    vec2 decalUV=vec2(.5+(u-.5)/.283,.5+(y-.577)/.219);
+    if(all(greaterThan(decalUV,vec2(0.)))&&all(lessThan(decalUV,vec2(1.)))&&z>.8){
+      vec4 paint=texture2D(enamel,decalUV);
+      float density=paint.a*.974;
+      vec3 ink=paint.rgb*(.64+.38*nv+.1*grain)+.39*highlights;
+      c=mix(c,ink,density);alpha=mix(alpha,1.,density);
     }
-    gl_FragColor=vec4(col,min(.985,a));
- `;
- part('Crystal · back wall',wall,1,glassMat,{side:T.BackSide});
- part('Crystal · front wall',wall,13,glassMat);
+    gl_FragColor=vec4(c,alpha);
+ `,{uniforms:optical});
+ shell.material.fragmentShader='uniform sampler2D behind,enamel;uniform vec2 resolution;\n'+shell.material.fragmentShader;
+ shell.material.blending=T.NoBlending;shell.material.transparent=false;
+ frontScene.add(shell);
  // Contact shadow, dispersed light reflected by the foot.
- const shadow=part('Refracted light',new T.PlaneGeometry(.82,.14),0,`
-    float d=length(vec2(p.x*3.65,p.y*23.));
-    float band=bell(d,.756,.109);
-    gl_FragColor=vec4(mix(vec3(.009,.027,.047),light,band*.63),exp(-d*d*1.9)*.78);
+ const shadow=part('Refracted light',new T.PlaneGeometry(.84,.235),0,`
+    float d=length(vec2(p.x*3.74,p.y*14.8));
+    float band=bell(d,.92,.118);
+    gl_FragColor=vec4(mix(vec3(.063,.009,.003),light,band*.63),exp(-d*d*1.36)*.91);
  `);
- shadow.position.set(0,.004,0);
+ shadow.position.set(0,-.052,.04);
  // Carve rounded, slightly uneven corners into four independent ice meshes.
  function cubeGeometry(size,k){
    const g=new T.BoxGeometry(size,size,size,14,14,14);
@@ -1011,17 +1133,69 @@ function setupPour(){
    vec3 box=abs(p);
    float side=1.-sat(dot(cut,eye));
    float width=length(max(box-.057,vec3(0.)));
-   vec3 color=mix(vec3(.023,.089,.143),vec3(.74,.89,.984),sat(fog*.85+.17*cut.y+.08*grain));
+   vec3 color=mix(vec3(.124,.036,.017),vec3(.976,.936,.84),sat(fog*.85+.17*cut.y+.08*grain));
    color*=.71+.27*k+.17*sin(7.*cut.y);
-   color+=env*.54+vec3(.44,.574,.646)*side*side+.6*vein+.32*frostLine;
-   color+=vec3(.32,.39,.46)*bell(width,.039,.0035)*(.29+.71*k);
+   color+=env*.54+vec3(.625,.55,.425)*side*side+.6*vein+.32*frostLine;
+   color+=vec3(.48,.42,.35)*bell(width,.039,.0035)*(.29+.71*k);
    float wet=smoothstep(-.007,.021,h+wave(w.xz)-w.y);
    color=mix(color,mix(tint,light,.05+fog*.52)+.37*env+frostLine*.25+color*.33,wet*.97);
    color=mix(color,foam*(.6+.4*fog),bell(w.y,h+wave(w.xz),.009)*.58*smoothstep(.007,.025,head));
    gl_FragColor=vec4(color,.97-.05*nv);
  `;
  const ice=bake.size.map((size,k)=>part('Hand-cut ice '+(1+k),cubeGeometry(size,k),3,iceMat,{depth:true,uniforms:{frost:{value:textures[1+k%2]}}}));
+ // A slice has two cut faces, a pith ring and a rounded peel. Only its pulp
+ // uses the fruit image from the hero. The outer peel catches studio light.
+ const outline=new T.Shape();
+ outline.moveTo(-1,0);outline.lineTo(1,0);outline.absarc(0,0,1,0,Math.PI,false);outline.closePath();
+ const limeGeometry=new T.ExtrudeGeometry(outline,{curveSegments:28,depth:.33,bevelThickness:.035,bevelSize:.028,bevelSegments:4});
+ limeGeometry.translate(0,-.46,-.165);
+ const slice=part('Lime · peel, pith and flesh',limeGeometry,4,`
+   vec2 local=vec2(p.x,p.y+.46);
+   float r=length(local);
+   vec2 tc=vec2(.414,.396)+vec2(.319,-.306)*local.x+vec2(.257,.217)*local.y;
+   vec3 pulp=texture2D(flesh,tc).rgb;
+   float cell=fb(local*55.);
+   float peel=fb(vec2(atan(local.y,local.x)*89.,p.z*93.));
+   float pit=smoothstep(.84,.925,r);
+   vec3 lime=mix(pulp,vec3(.963,.991,.648)*(.83+.24*cell),pit);
+   vec3 green=mix(vec3(.13,.32,.018),vec3(.59,.784,.047),.26+.69*peel);
+   lime=mix(lime,green,smoothstep(.946,.994,r));
+   lime=mix(lime,vec3(.997,.989,.736),.81*(1.-smoothstep(.007,.035,local.y)));
+   float lit=.73+.39*dot(N,normalize(vec3(-.62,.69,.56)));
+   vec3 col=lime*lit+studio(R)*.25+.11*grain+vec3(.18,.178,.062)*smoothstep(.76,.91,peel);
+   float wet=1.-smoothstep(h-.027,h+.016,w.y);
+   col=mix(col,col*.65+light*.24,wet);
+   gl_FragColor=vec4(col,1.);
+ `,{depth:true,uniforms:{flesh:{value:textures[3]}}});
+ slice.material.fragmentShader='uniform sampler2D flesh;\n'+slice.material.fragmentShader;
+ let entryAngle=0;
+ function garnish(q,h,angle){
+   // Gravity is slowed for the product shot. Evaluate against scene time
+   // for deterministic pauses and scrubbing in either direction.
+   const f=(q-2.475)/.235,fall=clamp(f),age=Math.max(0,(q-2.71)/.45);
+   const rise=1.59*(1.-fall*fall);
+   slice.visible=q>=2.475;
+   const damp=Math.exp(-6.4*age),bob=-.092*Math.sin(18.*age)*damp;
+   const drift=1.-ramp(f,.34,1.);
+   const tilt=-.62-.33*Math.sin(12.*age)*damp;
+   // Clear the travelling lip on wide screens. Carry the horizontal
+   // velocity into the liquid, then slow under drag on the surface.
+   const cx=-.305+.242*fall+.132*(1.-Math.exp(-3.51*age));
+   slice.position.set(cx,h+.053+rise+bob+.013*drift,.023+.018*Math.sin(age*10.)*damp);
+   slice.rotation.set(-.43+drift*.94+.21*damp*Math.sin(17.*age),-.26+drift*3.9,tilt+2.37*(1.-fall),'YXZ');
+   // Turning the glass can only carry the slice after it touches down.
+   if(f<1.)entryAngle=angle;
+   const rot=(angle-entryAngle)*ramp(age,0.,.085);
+   orbit.setFromAxisAngle(up,rot);
+   slice.position.applyQuaternion(orbit);slice.quaternion.premultiply(orbit);
+   slice.position.y+=slice.position.x*U.slope.value;
+   slice.scale.setScalar(.142);
+   U.limeAge.value=q<2.71?-1:age;
+   U.limeCenter.value.set(slice.position.x,slice.position.z);
+   return age
+ }
  const other=new T.Quaternion();
+ const orbit=new T.Quaternion(),up=new V(0,1,0);
  function setIce(time){
     const cursor=clamp(time*bake.fps/(track.length/stride-1))*(track.length/stride-1);
     let a=Math.floor(cursor),f=cursor-a;
@@ -1029,9 +1203,9 @@ function setupPour(){
     const value=i=>lerp(track[a+i],track[b+i],f)*norm;
     ice.forEach((obj,k)=>{
       const i=1+7*k;
-      obj.position.set(value(i),value(i+1),value(i+2));
+      obj.position.set(value(i),value(i+1),value(i+2)).applyQuaternion(orbit);
       const set=(q,j)=>q.set(track[j+i+3]*norm,track[j+i+4]*norm,track[j+i+5]*norm,track[j+i+6]*norm).normalize();
-      set(obj.quaternion,a).slerp(set(other,b),f)
+      set(obj.quaternion,a).slerp(set(other,b),f).premultiply(orbit)
     });
     return value(0)
  }
@@ -1053,7 +1227,7 @@ function setupPour(){
    float side=abs(N.y);
    float rim=1.-nv;
    float radius=.214+.04*y;
-   float s=.5+x/(2.*radius);
+   float s=.5+x/(2.*radius)+.054*sin(swirl*1.6+x*4.);
    vec2 warp=vec2(fb(w.xy*19.+clock*.91),fb(w.yz*13.-clock*.86))-.5;
    vec2 uv=vec2(.07+s*.86,.17+(.925-y)*.905);
    uv+=.021*warp*(1.+swash)+.006*vec2(sin(25.*y+clock*1.43),cos(35.*x-clock*1.63));
@@ -1062,7 +1236,7 @@ function setupPour(){
    float sparkle=smoothstep(.52,.99,br);
    float beam=bell(x,-.166,.054)+.75*bell(x,.184,.042)+.62*bell(y,.113,.039);
    float depth=clamp(w.z/radius,0.,1.);
-   vec3 col=mix(tint,honey,sat(.9*br+.17*beam+.16*rim-.12*depth));
+   vec3 col=sodaBase(.112+.44*br+.153*beam+.124*rim-.084*depth);
    col+=sparkle*light*.46+pow(rim,4.)*light*.27;
    col+=.026*grain+.14*light*(1.-smoothstep(.003,.032,dist));
    col*=.84+.24*beam+.28*br;
@@ -1070,7 +1244,7 @@ function setupPour(){
    col+=foam*flow*.32*exp(-9.*dist-33.*abs(w.x-hit));
    float alpha=mix(.385,.935,smoothstep(.028,.218,dist));
    col+=light*pow(.63*beam,1.45)*(.24+.34*br);
-   col*=vec3(1.,.94,.94);
+   col+=vec3(.017)*sparkle;
    gl_FragColor=vec4(col,alpha);
  `,{motion:liquidMotion});
  const foamMotion=`
@@ -1119,8 +1293,8 @@ function setupPour(){
     float grainJet=fb(a)*.56+.32*fb(a*2.7)+.12*fb(a*8.);
     float x=clamp(d+(grainJet-.5)*.47,-1.,1.);
     float refractLight=pow(abs(x),2.8);
-    vec3 col=mix(tint,honey,.19+refractLight*.57+grainJet*.56);
-    col+=light*(.1+.23*refractLight);
+    vec3 col=sodaBase(.114+refractLight*.35+grainJet*.43);
+    col+=light*(.065+.154*refractLight);
     col+=studio(R)*(.33+.4*grainJet)+.16*foam*bell(x,.12,.041)*grainJet;
     col+=foam*(bell(x,-.76,.109)*.89+bell(x,.74,.066)*.95+.18*bell(x,-.18,.093))*grainJet;
     col+=.062*grain;
@@ -1149,17 +1323,26 @@ function setupPour(){
         // Rising bubbles travel at different velocities as their radius varies.
         float z=fract(a.z+clock*(.16+.27*a.y));
         float y=.084+z*.814;
-        float theta=phase*.5-1.57+.046*sin(9.*y+a.x*48.+clock*2.);
+        float theta=phase*.5-1.57+.16*sin(swirl+phase)+.046*sin(9.*y+a.x*48.+clock*2.);
         pos=vec3(sin(theta)*(.21+.04*y),y,cos(theta)*(.21+.04*y));
         fade=fizz*smoothstep(.0,.024,h-y)*smoothstep(.0,.022,y-.083);
       }else if(${mode}==1){
         float d=sqrt(a.z)*(.209+.04*h);
-        vec2 xy=vec2(cos(phase),sin(phase))*d;
+        vec2 xy=vec2(cos(phase+swirl*.6),sin(phase+swirl*.6))*d;
         xy+=vec2(.004*cos(clock*.6+phase),.004*sin(clock*.67+phase))*swash;
         float y=h+wave(xy)+froth(xy);
         pos=vec3(xy.x,y-.001,xy.y);
         r*=1.1;
         fade=smoothstep(.0001,.016,head)*(.71+.26*sin(clock*3.+a.x*84.));
+      }else if(${mode}==3){
+        float t=max(0.,limeAge-.058*a.x);
+        float flight=.164+.202*a.y;
+        float u=sat(t/flight);
+        float spread=.057+u*(.047+.084*a.z);
+        vec2 point=limeCenter+spread*vec2(cos(phase),sin(phase));
+        pos=vec3(point.x,h+.02+4.*u*(1.-u)*(.073+.178*a.y),point.y);
+        fade=smoothstep(.0,.071,u)*(1.-smoothstep(.68,1.,u));
+        r=.003+.009*a.z;
       }else{
         float u=fract(a.z+clock*(2.9+a.x*1.8));
         float v=1.3+2.31*a.y;
@@ -1193,13 +1376,21 @@ function setupPour(){
  const gas=particles('Carbonation',905,7,0);
  const cells=particles('Foam · individual bubbles',1750,9,1);
  const splash=particles('Splash droplets',72,10,2);
+ const burst=particles('Lime impact',42,11,3);
  let prevSize=0;
  return function render({sz,srcX,srcY,t,q,fill}){
    const s=Math.ceil(Math.min(small?660:965,sz*Math.min(small?1.78:2.1,Math.max(1.55,devicePixelRatio))));
-   if(s!==prevSize){renderer.setSize(Math.ceil(s*.86),Math.ceil(s*2.18),false);prevSize=s;P.pixels.value=s}
+   if(s!==prevSize){renderer.setSize(Math.ceil(s*.86),Math.ceil(s*2.64),false);prevSize=s;P.pixels.value=s;renderer.getDrawingBufferSize(optical.resolution.value);inside.setSize(optical.resolution.value.x,optical.resolution.value.y)}
    const elapsed=(q-1.33)/.45;
+   const turn=control(q,pausedAt===null);
+   shell.rotation.y=backing.rotation.y=turn.angle;
+   U.swirl.value=turn.liquidAngle;
+   orbit.setFromAxisAngle(up,turn.liquidAngle);
+   const sin=.329+turn.tilt+.029*ramp(q,2.48,3.01),cos=Math.sqrt(1-sin*sin);
+   view.position.set(0,.5+sin*distance,cos*distance);view.lookAt(0,.5,0);
    const h=setIce(elapsed);
-   let dt=Math.max(0,Math.min(t-prior,.062));prior=t;
+   let dt=pausedAt===null?turn.dt:0;
+   velocity=Math.max(-2,Math.min(2,velocity+turn.kick));
    if(q<2.51||reduced.matches)impulse=velocity=0;
    while(dt>.000001){
      const step=Math.min(dt,1/120);
@@ -1211,17 +1402,23 @@ function setupPour(){
      cube.position.y+=above*impulse*cube.position.x*.9;
      cube.rotateZ(above*impulse*.61)
    }
-   const head=ramp(elapsed,.162,.81)*(.012+.044*Math.exp(-Math.max(0,elapsed-2.29)*1.64));
+   const age=garnish(q,h,turn.liquidAngle);
+   const pulse=age>0?Math.sin(age*19.)*Math.exp(-age*6.7):0;
+   for(const c of ice)if(c.position.y>h-.18){
+     c.position.y+=.028*pulse;
+     c.rotateZ(-.15*pulse)
+   }
+   burst.visible=age>0&&age<.44;
+   const head=.016*ramp(age,0,.09)*Math.exp(-age*3.)+ramp(elapsed,.162,.81)*(.012+.044*Math.exp(-Math.max(0,elapsed-2.29)*1.64));
    const flow=ramp(q,1.33,1.54)*(1-ramp(q,2.333,2.481))*(.71+.29*Math.sqrt(4.*fill*(1.-fill)));
    const strength=ramp(elapsed,.144,.47)*(1-ramp(elapsed,2.4,3.47));
    const hit=-.013+.026*Math.sin(elapsed*4.3);
    U.clock.value=t;U.h.value=h;U.head.value=head;U.flow.value=flow;U.hit.value=hit;U.swash.value=strength;
-   const colors=palette[current];
-   for(const [i,k] of ['tint','honey','foam','light'].entries())U[k].value.fromArray(colors[i]);
-   const start=.5+(.512-srcY)/cos;
+   U.liquid.value.fromArray(flavors[current].liquid);
+   const start=.5+(.512-srcY)/(cos+(.512-srcY)*sin/distance);
    const impact=Math.max(h+head*.62,.083);
    const duration=(Math.sqrt(.71**2+134.4*Math.max(.001,start-impact))-.71)/67.2;
-   jetU.lip.value.set(srcX+.014,start,0);
+   jetU.lip.value.set((srcX+.014)*(1.-(start-.5)*sin/distance),start,0);
    jetU.duration.value=duration;
    jetU.beginJet.value=clamp((elapsed-2.56)/duration);
    jetU.endJet.value=clamp(elapsed/duration);
@@ -1229,7 +1426,12 @@ function setupPour(){
    jet.visible=elapsed>0&&jetU.beginJet.value<1&&jetU.endJet.value>0&&flow>.0003;
    splash.visible=flow>.005;gas.visible=liquid.visible=h>.084;
    cells.visible=foamCap.visible=head>.0005;
-   renderer.render(scene,view)
+   // Compile both late-arriving effects in the hidden initial render.
+   if(!drawingPour)slice.visible=burst.visible=true;
+   renderer.setRenderTarget(inside);
+   renderer.render(scene,view);
+   renderer.setRenderTarget(null);
+   renderer.render(frontScene,view)
  }
 }
 

@@ -8,7 +8,7 @@
 <meta name="description" content="Шесть вкусов Evorts в рельефном стекле. От вишнёвой колы до персика с розой. Подберите свой вкус.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23c01223'/%3E%3Ctext x='24' y='75' font-size='80' font-family='Georgia' font-style='italic' fill='%23fff2dc'%3EE%3C/text%3E%3C/svg%3E">
 <style media="(prefers-reduced-motion: no-preference)">@view-transition{navigation:auto}</style>
-<link rel="stylesheet" href="site.css?v=4">
+<link rel="stylesheet" href="site.css?v=7">
 <meta property="og:title" content="Evorts® — Авторская газировка">
 <meta property="og:description" content="Покрутите стеклянную банку, налейте газировку и выберите один из шести вкусов Evorts. Интерактивный 3D-концепт.">
 <meta property="og:type" content="website">
@@ -102,6 +102,7 @@
   <div class="fog" aria-hidden="true"><img class="" alt="" data-photo="6"><img class="" alt="" data-photo="7"><img class="" alt="" data-photo="6"><img class="" alt="" data-photo="7"></div>
   <div class="soundWords" aria-hidden="true"><div>POP!</div><div>FIZZ</div><div>AHH!</div></div>
   <canvas id="pouring" aria-hidden="true"></canvas>
+  <button type="button" id="turnGlass" hidden aria-label="Повернуть стакан. Потяните в сторону или нажмите стрелки" aria-keyshortcuts="ArrowLeft ArrowRight" title="Потяните, чтобы повернуть стакан"></button>
   <button class="replay" type="button" aria-label="Воспроизвести сцену"><span class="playIcon"></span><span class="playText">Смотреть</span></button>
   <div class="sceneControls">
    <button class="circle" data-step="-1" aria-label="Предыдущая сцена"><svg aria-hidden="true" class="icon left"><use href="#arr"/></svg></button>
@@ -165,5 +166,5 @@
   <button class="circle cross" aria-label="Закрыть"><svg class="icon"><use href="#close"/></svg></button>
   <div id="panel"></div>
 </dialog>
-<script src="three.js"></script><script src="evorts.js?v=6"></script>
+<script src="three.js"></script><script src="evorts.js?v=7"></script>
 </body></html>
